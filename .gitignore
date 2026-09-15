@@ -1,0 +1,40 @@
+# --- Build artifacts ---
+build/
+msvc/
+.ccache/
+
+# --- Downloaded runtimes & provisioned engines (NOT source) ---
+bin/
+YumuStudio_Portable/
+.hash-downloads/
+
+# --- Releases / installers ---
+Releases/
+
+# --- Internal / audit ---
+_audit/
+__pycache__/
+
+# --- Non-project media ---
+*.mp4
+*.wav
+*.mkv
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+CMakeLists.txt.user*
+
+# --- Old snapshot copy of the project (excluded intentionally) ---
+YumuStudio-main/
+
+# --- User config / secrets that may live at runtime next to the exe ---
+portable.flag
+portable.ini
+config/
+
+# OS junk
+Thumbs.db
+desktop.ini

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yumu Studio — Editorial Grid Mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Bodoni:wght@400;700&family=Public+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#FAFAFA; --card:#FFFFFF; --card-hover:#F4F4F5; --ink:#09090B; --muted:#71717A; --hair:#E4E4E7; --soft:#F1F1F3; --accent:#EC4899; --accent2:#DB2777;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font-family:"Public Sans",system-ui,sans-serif}
+.mono{font-family:"JetBrains Mono",monospace}
+.serif{font-family:"Libre Bodoni",Georgia,serif}
+/* masthead */
+.heavy{height:3px;background:var(--ink)}
+.hair{height:1px;background:var(--hair)}
+.topbar{background:var(--card);border-bottom:1px solid var(--hair)}
+.mast{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:12px}
+.kicker{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}
+.wordmark{font-family:"Libre Bodoni",serif;font-weight:700;font-size:22px;letter-spacing:-0.8px}
+.edition{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:.8px;color:#A1A1AA}
+.indexrow{display:flex;align-items:center;gap:6px;padding:6px 12px}
+.indexrow .btn{font-family:"JetBrains Mono",monospace;font-size:7.5pt;font-weight:600;letter-spacing:.9px;background:none;border:0;padding:5px 10px;cursor:pointer}
+.indexrow .btn:hover{background:var(--card-hover);border-bottom:1.5px solid var(--ink)}
+.folio{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:.8px;color:var(--muted)}
+.capsule{margin-left:auto;display:flex;gap:6px;align-items:center;border:1px solid var(--hair);padding:4px 10px;background:var(--card)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+/* layout */
+.shell{display:flex;min-height:calc(100vh - 73px)}
+.rail{width:78px;background:var(--card);border-right:1px solid var(--hair);padding:16px 10px;display:flex;flex-direction:column;gap:10px}
+.rail .idx{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:1px;color:#A1A1AA}
+.navbtn{font-family:"JetBrains Mono",monospace;font-size:7.5pt;font-weight:600;letter-spacing:.8px;background:none;border:1px solid transparent;padding:10px 6px;text-align:left;cursor:pointer}
+.navbtn.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+.navbtn:hover{border-color:var(--hair);background:var(--card-hover)}
+.workspace{flex:1;padding:14px 14px 12px;display:flex;flex-direction:column;gap:12px}
+.strip{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--card);border:1px solid var(--hair);border-left:2.5px solid var(--ink)}
+.strip .label{font-family:"JetBrains Mono",monospace;font-size:7pt;font-weight:700;letter-spacing:1.2px;color:var(--muted)}
+.pill{font-family:"JetBrains Mono",monospace;font-size:8pt;font-weight:700;letter-spacing:.8px;padding:6px 14px;border-radius:0;cursor:pointer}
+.pill.primary{background:var(--accent);color:#fff;border:1px solid var(--accent)}
+.pill.primary:hover{background:var(--accent2)}
+.pill.ghost{background:transparent;border:1px solid var(--hair)}
+.pill.ghost:hover{border-color:var(--ink);background:var(--card-hover)}
+.grid{display:grid;grid-template-columns:7fr 5fr;gap:12px;flex:1;min-height:380px}
+.card{background:var(--card);border:1px solid var(--hair);border-top:2.5px solid var(--ink);display:flex;flex-direction:column}
+.cardhdr{display:flex;gap:8px;padding:10px 12px;align-items:flex-start}
+.cardhdr .tit{flex:1}
+.cardhdr .k{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:1.1px;color:var(--muted)}
+.cardhdr .h{font-family:"JetBrains Mono",monospace;font-size:7.5pt;font-weight:700;letter-spacing:1.1px}
+.badge{font-family:"JetBrains Mono",monospace;font-size:7pt;font-weight:600;padding:2px 6px;background:var(--card-hover);border:1px solid var(--soft);color:var(--accent)}
+.preview{flex:1;background:#0a0a0a;display:flex;align-items:center;justify-content:center;color:#777;position:relative}
+.preview .safe{position:absolute;inset:6% 6%;border:1px dashed rgba(92,255,120,.9);border-radius:6px;display:flex;align-items:center;justify-content:center;font-family:"JetBrains Mono",monospace;font-size:7pt;color:#5cff78;background:rgba(92,255,120,.08)}
+.preview .sub{position:absolute;bottom:18%;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:6px 14px;font-size:13px;border:1px solid rgba(255,255,255,.15)}
+.perfrow{display:flex;gap:6px;align-items:center;padding:6px 12px;border-top:1px solid var(--soft);font-family:"JetBrains Mono",monospace;font-size:7pt;color:var(--muted)}
+.perfrow input, .perfrow select{border:1px solid #D4D4D8;background:#fff;padding:2px 6px;font-family:"JetBrains Mono",monospace;font-size:7pt}
+.ledger{flex:1;display:flex;flex-direction:column}
+.ledgerbar{display:flex;gap:4px;padding:6px 10px;border-bottom:1.5px solid var(--ink);background:var(--card)}
+.ledgerbar button{font-family:"JetBrains Mono",monospace;font-size:7pt;font-weight:600;letter-spacing:.6px;padding:4px 8px;background:transparent;border:1px solid var(--hair);cursor:pointer}
+.ledgerbar button:hover{background:var(--ink);color:#fff;border-color:var(--ink)}
+.table{flex:1;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:9pt}
+th{font-family:"JetBrains Mono",monospace;font-size:7pt;letter-spacing:1px;text-align:left;padding:8px 10px;border-bottom:1.5px solid var(--ink);border-right:1px solid var(--soft);color:var(--muted);background:var(--card);position:sticky;top:0}
+td{padding:7px 8px;border-bottom:1px solid var(--soft);border-right:1px solid var(--soft)}
+tr:nth-child(even) td{background:var(--card-hover)}
+tr.active td{background:var(--ink);color:#fff}
+td.mono{font-family:"JetBrains Mono",monospace;font-size:8pt}
+.timeline{border:1px solid var(--hair);border-top:2.5px solid var(--ink);background:var(--card);padding:6px 12px 10px}
+.timeline .ruler{height:20px;border-bottom:1px solid var(--soft);display:flex;align-items:end;gap:32px;padding:0 4px;font-family:"JetBrains Mono",monospace;font-size:7pt;color:var(--muted)}
+.wave{height:44px;margin:6px 0;background:var(--card-hover);border:1px solid var(--hair);position:relative;display:flex;align-items:center;overflow:hidden}
+.wave .played{position:absolute;left:0;top:0;bottom:0;width:38%;background:rgba(236,72,153,.18);border-right:1.5px solid var(--accent)}
+.wave .playhead{position:absolute;left:38%;top:0;bottom:0;width:1px;background:#DC2626}
+.blocks{height:28px;position:relative;margin-top:4px}
+.block{position:absolute;top:0;bottom:0;background:#fff;border:1px solid var(--hair);display:flex;align-items:center;padding:0 6px;font-size:8pt}
+.block.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.block.selected{background:var(--ink);color:#fff;border-color:var(--ink)}
+.statusbar{padding:6px 12px;border-top:1px solid var(--hair);background:var(--card);font-family:"JetBrains Mono",monospace;font-size:7.5pt;color:var(--muted);display:flex;gap:12px}
+</style>
+<div class="heavy"></div>
+<div class="topbar">
+  <div class="mast">
+    <div class="kicker">VOL. 02 — TRANSCRIPTION ATELIER</div>
+    <div class="wordmark">YUMU STUDIO</div>
+    <div class="edition">2026 EDITION · v2.0</div>
+  </div>
+  <div class="hair"></div>
+  <div class="indexrow">
+    <button class="btn">FILE ▾</button><span class="folio">·</span><button class="btn">TOOLS ▾</button>
+    <span class="folio" style="margin-left:8px">ISSUE 02 / P.01 — WORKSPACE</span>
+    <div class="capsule"><span class="dot"></span><span class="mono" style="font-size:7.5pt;letter-spacing:.6px;color:#71717A">WAITING FOR VIDEO</span></div>
+  </div>
+</div>
+<div class="shell">
+  <aside class="rail">
+    <div class="idx">INDEX</div><div class="hair"></div>
+    <button class="navbtn active">01 —<br>WORKSPACE</button>
+    <button class="navbtn">02 —<br>SETTINGS</button>
+    <div class="hair" style="margin-top:12px"></div>
+    <div class="folio" style="text-align:center">— P. 01</div>
+    <div style="flex:1"></div>
+    <div class="kicker" style="text-align:center;line-height:1.2">YUMU<br>STUDIO<br>—<br>2026</div>
+  </aside>
+  <div class="workspace">
+    <div class="strip">
+      <span class="label">CONTROL STRIP — WORKFLOW</span><span style="width:1px;height:20px;background:var(--hair)"></span>
+      <button class="pill primary">OPEN</button>
+      <button class="pill ghost">IMPORT SRT</button>
+      <button class="pill ghost">TRANSCRIBE</button>
+      <button class="pill ghost">TRANSLATE</button>
+      <button class="pill ghost">EXPORT</button>
+      <span style="flex:1"></span><span class="label">LANG.</span>
+      <select style="border:1px solid #D4D4D8;background:#fff;font-family:JetBrains Mono,monospace;font-size:7.5pt;padding:4px 8px"><option>自動偵測</option><option>繁中</option><option>English</option></select>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="cardhdr"><div class="tit"><div class="k">01 — FEATURE / PREVIEW</div><div class="h">Preview — Lead Visual</div></div><span class="badge">—</span><span class="k" style="align-self:center">SAFE</span><select><option>OFF</option><option>GENERAL</option><option>YOUTUBE</option></select></div>
+        <div class="hair"></div>
+        <div class="preview" style="min-height:260px">
+          <span style="opacity:.35">No video loaded</span>
+          <div class="safe">字幕安全區</div>
+          <div class="sub">字幕預覽 — Editorial leading visual</div>
+        </div>
+        <div class="perfrow"><label><input type="checkbox"> Low-res Preview</label> <select><option>640p</option><option>720p</option></select> <span>FPS</span> <select><option>24</option></select> <label><input type="checkbox" checked> Hardware Decoding</label></div>
+      </div>
+      <div class="card">
+        <div class="cardhdr"><div class="tit"><div class="k">01 — MANUSCRIPT</div><div class="h">Subtitles — Ledger</div></div><span class="badge">3 ENTRIES</span></div>
+        <div class="hair"></div>
+        <div class="ledger">
+          <div class="ledgerbar"><button>＋ ADD</button><button>— DEL</button><span style="width:1px;background:var(--hair)"></span><button>SPLIT</button><button>MERGE</button><span style="width:1px;background:var(--hair)"></span><button>↑ UP</button><button>↓ DOWN</button><span style="width:1px;background:var(--hair)"></span><button>SHIFT</button><span style="flex:1"></span><button>SEARCH</button><button>REPLACE</button></div>
+          <div class="table">
+            <table>
+              <thead><tr><th style="width:44px">№</th><th>IN —</th><th>OUT —</th><th>TEXT</th><th>TRANSLATION</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">1</td><td class="mono">00:00:01.200</td><td class="mono">00:00:03.840</td><td>這是一段非常長的字幕，需要按閱讀節奏切斷…</td><td class="mono" style="color:#A1A1AA">This is a long subtitle line…</td></tr>
+                <tr class="active"><td class="mono">2</td><td class="mono">00:00:04.837</td><td class="mono">00:00:08.000</td><td>第二句話也可以長一點，以便測試換行。</td><td></td></tr>
+                <tr><td class="mono">3</td><td class="mono">00:00:09.120</td><td class="mono">00:00:12.400</td><td>第三條，附帶磁性對齊與切點。</td><td></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="timeline">
+      <div style="display:flex;align-items:start;justify-content:space-between"><div><div class="k">02 — INDEX / RULER</div><div class="h">Timeline — Waveform Ledger</div></div><div class="k">RULER · 1×–64× · ALT+NUDGE</div></div>
+      <div class="hair" style="margin:8px 0"></div>
+      <div class="ruler"><span>00:00</span><span>00:05</span><span>00:10</span><span>00:15</span><span>00:20</span></div>
+      <div class="wave">
+        <svg viewBox="0 0 1200 44" preserveAspectRatio="none" style="width:100%;height:100%">
+          <path d="M0 22 Q40 6 80 22 T160 22 T240 22 T320 22 T400 22 T480 22 T560 22 T640 22 T720 22 T800 22 T880 22 T960 22 T1040 22 T1120 22 T1200 22" stroke="#18181B" stroke-width="1.2" fill="none" opacity=".9"/>
+          <path d="M0 22 Q40 38 80 22 T160 22 T240 22 T320 22 T400 22 T480 22 T560 22 T640 22 T720 22 T800 22 T880 22 T960 22 T1040 22 T1120 22 T1200 22" stroke="#EC4899" stroke-width="1" fill="none" opacity=".45"/>
+        </svg>
+        <div class="played"></div><div class="playhead"></div>
+      </div>
+      <div class="blocks">
+        <div class="block" style="left:4%;width:18%">這是一段非常長的字幕…</div>
+        <div class="block selected" style="left:27%;width:16%">第二句話…</div>
+        <div class="block" style="left:48%;width:14%">第三條…</div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="statusbar"><span>READY</span><span style="margin-left:auto">12 COL GRID · SWISS 2.0 · PUBLIC SANS + LIBRE BODONI + JETBRAINS MONO</span></div>
+<p style="padding:12px 14px;color:var(--muted);font-size:8pt;font-family:JetBrains Mono,monospace">← HTML mockup — 同步於 Qt Widgets 實作。Qt 版以同款紙／油墨／粉 tokens、12 欄 7:5 版心、髮絲線與直角呈現。可直接以浏览器开启此文件，或編譯 <code>build/Release/YumuStudio.exe</code> 查看等效桌面版。</p>
+</html>
