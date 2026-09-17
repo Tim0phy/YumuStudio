@@ -92,21 +92,25 @@ QList<GpuDevice> enumerateDisplayAdapters()
     return devices;
 }
 
-bool vulkanRuntimePresent()
+bool vulkanRuntimePresent(bool deepProbe)
 {
 #ifdef Q_OS_WIN
     const QString systemRoot = QProcessEnvironment::systemEnvironment().value("SystemRoot", "C:/Windows");
     if (!QFileInfo::exists(QDir(systemRoot).filePath("System32/vulkan-1.dll")))
         return false;
-    // 額外嘗試用 vulkaninfo 輕量探測 ICD 是否可創建實例（H-02）
-    // 若 vulkaninfo 存在則用其判斷，否則僅憑 DLL 存在即返回 true
-    const QString vulkanInfo = QStandardPaths::findExecutable("vulkaninfo");
-    if (!vulkanInfo.isEmpty()) {
-        bool ok = false;
-        const QString out = runCommand(vulkanInfo, {"--summary"}, 5000, &ok);
-        if (ok && out.contains("Vulkan Instance Version", Qt::CaseInsensitive))
-            return true;
-        // vulkaninfo 存在但執行失敗，仍認為 runtime 存在但驅動缺失，返回 true 但由調用方結合 vulkanDriversInstalled 判斷
+    if (deepProbe) {
+        // Deep probe: use vulkaninfo to check that an ICD can actually create
+        // an instance (H-02). This spawns a child process and can take up to
+        // ~5 s, so it is only run from detectNow() on the background thread —
+        // never from the quick checks on the UI thread.
+        const QString vulkanInfo = QStandardPaths::findExecutable("vulkaninfo");
+        if (!vulkanInfo.isEmpty()) {
+            bool ok = false;
+            const QString out = runCommand(vulkanInfo, {"--summary"}, 5000, &ok);
+            if (ok && out.contains("Vulkan Instance Version", Qt::CaseInsensitive))
+                return true;
+            // vulkaninfo 存在但執行失敗，仍認為 runtime 存在但驅動缺失，返回 true 但由調用方結合 vulkanDriversInstalled 判斷
+        }
     }
     return true;
 #else
@@ -158,7 +162,9 @@ bool HardwareProbe::hasNvidiaGpuQuick()
 
 bool HardwareProbe::vulkanRuntimeQuick()
 {
-    return vulkanRuntimePresent();
+    // Quick check: no child processes here (the vulkaninfo deep probe lives in
+    // detectNow() on the background thread so the UI thread never waits).
+    return vulkanRuntimePresent(/*deepProbe=*/false);
 }
 
 void HardwareProbe::refresh(bool force)
@@ -273,7 +279,7 @@ HardwareInfo HardwareProbe::detectNow()
             info.gpus.prepend(GpuDevice{info.nvidiaName, "nvidia", info.nvidiaDriver, info.nvidiaVramMb});
     }
 
-    info.vulkanRuntime = vulkanRuntimePresent();
+    info.vulkanRuntime = vulkanRuntimePresent(/*deepProbe=*/true);
     info.vulkanDrivers = vulkanDriversInstalled();
 
     return info;

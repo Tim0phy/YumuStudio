@@ -404,10 +404,15 @@ WhisperEngine::WhisperEngine(QObject *parent) : QObject(parent) {}
 void WhisperEngine::killChildProcess() {
 #ifdef Q_OS_WIN
     if (m_childProcessId.load(std::memory_order_relaxed) <= 0) return;
-    QProcess killer;
-    killer.start("taskkill", {"/PID", QString::number(m_childProcessId.load(std::memory_order_relaxed)), "/T", "/F"});
-    killer.waitForFinished(10000);
+    const qint64 pid = m_childProcessId.load(std::memory_order_relaxed);
     m_childProcessId.store(0, std::memory_order_relaxed);
+    // Fire-and-forget teardown of the whole child tree. taskkill previously
+    // blocked on waitForFinished(10000) on the UI thread, so pressing Stop
+    // could freeze the interface for up to ten seconds; detaching removes
+    // the wait entirely while producing the identical kill.
+    QProcess::startDetached(QStringLiteral("taskkill"),
+                            {QStringLiteral("/PID"), QString::number(pid),
+                             QStringLiteral("/T"), QStringLiteral("/F")});
 #endif
 }
 

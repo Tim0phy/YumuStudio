@@ -24,9 +24,14 @@ void AudioPeaks::reset() {
 void AudioPeaks::cancel() {
     if (m_proc) {
         m_cancelled = true;
+        // Kill without waiting: waitForFinished(2000) here used to freeze the
+        // UI thread on every media switch. The process is parented to this
+        // object, so it outlives cancel(); detaching the result callbacks and
+        // self-deleting on finished keeps teardown off the UI thread.
+        m_proc->disconnect(this);
         m_proc->kill();
-        m_proc->waitForFinished(2000);
-        m_proc->deleteLater();
+        connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                m_proc, &QProcess::deleteLater);
         m_proc = nullptr;
     }
     reset();

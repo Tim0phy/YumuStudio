@@ -33,29 +33,6 @@ static bool isSafeArchiveMember(const QString &member) {
     return ArchiveUtil::isSafeMemberName(member);
 }
 
-static bool validateArchive(const QString &tarPath, const QString &archive, QString &error) {
-    QProcess list;
-    list.start(tarPath, {"-tf", archive});
-    if (!list.waitForFinished(60000)) {
-        list.kill();
-        list.waitForFinished(5000);
-        error = QObject::tr("Timed out while checking the model archive.");
-        return false;
-    }
-    if (list.exitCode() != 0) {
-        error = QObject::tr("Could not read the model archive: %1")
-            .arg(QString::fromUtf8(list.readAll()).left(400));
-        return false;
-    }
-    for (const QString &member : QString::fromUtf8(list.readAll()).split('\n', Qt::SkipEmptyParts)) {
-        if (!isSafeArchiveMember(member)) {
-            error = QObject::tr("The model archive contains an unsafe path: %1").arg(member.trimmed());
-            return false;
-        }
-    }
-    return true;
-}
-
 LocalModelManager::LocalModelManager(QObject *parent)
     : QObject(parent), m_network(new QNetworkAccessManager(this)) {
     // Ensure the application-wide proxy settings are respected.  A fresh
@@ -426,69 +403,36 @@ void LocalModelManager::downloadNext() {
         if (m_current.archive) {
             const QString dir = modelDir(m_current.engine, m_current.id, m_root);
             const QString archive = QDir(dir).filePath(m_current.archiveName);
-            QString validationError;
-            if (!validateArchive("tar", archive, validationError)) {
-                finish(false, validationError);
-                return;
-            }
-            QTemporaryDir *stagingPtr = new QTemporaryDir(QDir(dir).filePath(".extract-XXXXXX"));
-            if (!stagingPtr->isValid()) {
-                delete stagingPtr;
-                finish(false, tr("Could not create a private extraction directory."));
-                return;
-            }
-            m_extractProcess = new QProcess(this);
-            connect(m_extractProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, stagingPtr, dir, archive](int exitCode, QProcess::ExitStatus) {
-                bool extractOk = true;
-                QString extractErr;
+            // R-03 slip-guard, run asynchronously: `tar -tf` on a 600 MB+
+            // archive can take tens of seconds, and the former synchronous
+            // validateArchive waited for up to 60 s directly on the UI thread.
+            QProcess *lister = new QProcess(this);
+            m_extractProcess = lister;
+            lister->setProcessChannelMode(QProcess::SeparateChannels);
+            lister->start("tar", {"-tf", archive});
+            connect(lister, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                    this, [this, dir, archive, lister](int exitCode, QProcess::ExitStatus) {
+                if (m_extractProcess == lister) m_extractProcess = nullptr;
+                lister->deleteLater();
+                if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
+                bool ok = true;
+                QString err;
+                const QString listing = QString::fromLocal8Bit(lister->readAllStandardOutput());
                 if (exitCode != 0) {
-                    extractOk = false;
-                    extractErr = m_userCancelled
-                        ? tr("已由使用者取消。")
-                        : tr("Could not extract model archive. Install Windows tar or import the extracted folder.");
+                    ok = false;
+                    err = tr("Could not read the model archive: %1")
+                        .arg(QString::fromUtf8(lister->readAll()).left(400));
                 } else {
-                    QDirIterator extracted(stagingPtr->path(), QDir::Files, QDirIterator::Subdirectories);
-                    while (extracted.hasNext()) {
-                        const QString source = extracted.next();
-                        if (QFileInfo(source).isSymLink()) {
-                            extractOk = false;
-                            extractErr = tr("The model archive contains a symbolic link, which is not allowed.");
-                            break;
-                        }
-                        const QString relative = QDir(stagingPtr->path()).relativeFilePath(source);
-                        // SECURITY: block traversal out of the staging directory.
-                        if (SecurityPolicy::hasParentReference(relative) ||
-                            !SecurityPolicy::isPathInsideDirectory(source, stagingPtr->path())) {
-                            extractOk = false;
-                            extractErr = tr("The extracted archive contains an unsafe path: %1").arg(relative);
-                            break;
-                        }
-                        const QString target = QDir(dir).filePath(relative);
-                        QDir().mkpath(QFileInfo(target).absolutePath());
-                        QFile::remove(target);
-                        if (!QFile::copy(source, target)) {
-                            extractOk = false;
-                            extractErr = tr("Could not finalize extracted model file: %1").arg(relative);
+                    for (const QString &member : listing.split('\n', Qt::SkipEmptyParts)) {
+                        if (!isSafeArchiveMember(member)) {
+                            ok = false;
+                            err = tr("The model archive contains an unsafe path: %1").arg(member.trimmed());
                             break;
                         }
                     }
                 }
-                QFile::remove(archive);
-                delete stagingPtr;
-                m_extractProcess = nullptr;
-                finish(extractOk && isInstalled(m_current, m_root),
-                       extractOk ? (isInstalled(m_current, m_root) ? tr("Model ready.") : tr("Download completed but required model files are missing.")) : extractErr);
-            });
-            m_extractProcess->start("tar", {"-xf", archive, "-C", stagingPtr->path(), "--strip-components=1", "--no-same-owner"});
-            // Extraction of a 600 MB+ archive is I/O bound; give it a generous
-            // stall-based window instead of a fixed 30-minute kill.
-            QTimer::singleShot(2 * 60 * 60 * 1000, m_extractProcess, [this]() {
-                if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning) {
-                    m_userCancelled = false;
-                    m_extractProcess->kill();
-                    m_extractProcess->waitForFinished(5000);
-                }
+                if (!ok) { finish(false, err); return; }
+                startArchiveExtraction(dir, archive);
             });
             return;
         }
@@ -622,6 +566,68 @@ void LocalModelManager::downloadNext() {
         downloadNext();
     });
 }
+void LocalModelManager::startArchiveExtraction(const QString &dir, const QString &archive)
+{
+    QTemporaryDir *stagingPtr = new QTemporaryDir(QDir(dir).filePath(".extract-XXXXXX"));
+    if (!stagingPtr->isValid()) {
+        delete stagingPtr;
+        finish(false, tr("Could not create a private extraction directory."));
+        return;
+    }
+    m_extractProcess = new QProcess(this);
+    connect(m_extractProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, stagingPtr, dir, archive](int exitCode, QProcess::ExitStatus) {
+        bool extractOk = true;
+        QString extractErr;
+        if (exitCode != 0) {
+            extractOk = false;
+            extractErr = m_userCancelled
+                ? tr("已由使用者取消。")
+                : tr("Could not extract model archive. Install Windows tar or import the extracted folder.");
+        } else {
+            QDirIterator extracted(stagingPtr->path(), QDir::Files, QDirIterator::Subdirectories);
+            while (extracted.hasNext()) {
+                const QString source = extracted.next();
+                if (QFileInfo(source).isSymLink()) {
+                    extractOk = false;
+                    extractErr = tr("The model archive contains a symbolic link, which is not allowed.");
+                    break;
+                }
+                const QString relative = QDir(stagingPtr->path()).relativeFilePath(source);
+                // SECURITY: block traversal out of the staging directory.
+                if (SecurityPolicy::hasParentReference(relative) ||
+                    !SecurityPolicy::isPathInsideDirectory(source, stagingPtr->path())) {
+                    extractOk = false;
+                    extractErr = tr("The extracted archive contains an unsafe path: %1").arg(relative);
+                    break;
+                }
+                const QString target = QDir(dir).filePath(relative);
+                QDir().mkpath(QFileInfo(target).absolutePath());
+                QFile::remove(target);
+                if (!QFile::copy(source, target)) {
+                    extractOk = false;
+                    extractErr = tr("Could not finalize extracted model file: %1").arg(relative);
+                    break;
+                }
+            }
+        }
+        QFile::remove(archive);
+        delete stagingPtr;
+        m_extractProcess = nullptr;
+        finish(extractOk && isInstalled(m_current, m_root),
+               extractOk ? (isInstalled(m_current, m_root) ? tr("Model ready.") : tr("Download completed but required model files are missing.")) : extractErr);
+    });
+    m_extractProcess->start("tar", {"-xf", archive, "-C", stagingPtr->path(), "--strip-components=1", "--no-same-owner"});
+    // Extraction of a 600 MB+ archive is I/O bound; give it a generous
+    // stall-based window instead of a fixed 30-minute kill. Kill is
+    // fire-and-forget: the finished handler above reports the failure, so the
+    // former kill + waitForFinished(5000) UI-thread wait is unnecessary.
+    QTimer::singleShot(2 * 60 * 60 * 1000, m_extractProcess, [this]() {
+        if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning)
+            m_extractProcess->kill();
+    });
+}
+
 void LocalModelManager::finish(bool ok, const QString &message) {
     stopStallWatchdog();
     // 清理殘留的 .part 文件，避免重試時誤判續傳 (D-09)
@@ -652,7 +658,10 @@ void LocalModelManager::fail(const QString &message) {
     m_installedCache.remove(installedCacheKey(m_current.engine, m_root));
     emit finished(m_current.engine, m_current.id, false, message);
 }
-void LocalModelManager::cancel() { m_userCancelled = true; if (m_reply) m_reply->abort(); if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning) { m_extractProcess->kill(); m_extractProcess->waitForFinished(5000); } }
+// Cancel must not block: kill() tears the child down asynchronously and the
+// already-connected finished handler settles the download, so the event loop
+// stays responsive (the previous waitForFinished(5000) froze the UI up to 5 s).
+void LocalModelManager::cancel() { m_userCancelled = true; if (m_reply) m_reply->abort(); if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning) m_extractProcess->kill(); }
 bool LocalModelManager::remove(const LocalModelSpec &spec, const QString &root) {
     const bool ok = QDir(modelDir(spec.engine, spec.id, root)).removeRecursively();
     m_installedCache.remove(installedCacheKey(spec.engine, root));

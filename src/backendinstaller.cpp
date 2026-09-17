@@ -63,31 +63,8 @@ static bool isSafeArchiveName(const QString &member) {
     return ArchiveUtil::isSafeMemberName(member);
 }
 
-// R-03: ZIP/tar slip guard. Lists archive members and rejects any traversal
-// or absolute path so a malformed release cannot write outside engines/.
-static bool validatePrebuiltArchive(const QString &archive, QString &error) {
-    if (QStandardPaths::findExecutable("tar").isEmpty()) {
-        error = QObject::tr("找不到 tar 執行檔，無法驗證封包內容。請安裝 Windows tar / bsdtar 後重試。");
-        return false;
-    }
-    QProcess list;
-    list.start("tar", {"-tf", archive});
-    if (!list.waitForFinished(60000)) {
-        list.kill();
-        list.waitForFinished(5000);
-        error = QObject::tr("Timeout while checking archive contents.");
-        return false;
-    }
-    const QString out = QString::fromLocal8Bit(list.readAllStandardOutput());
-    if (list.exitCode() != 0) return true; // unreadable; let extraction report it
-    for (const QString &member : out.split('\n', Qt::SkipEmptyParts)) {
-        if (!isSafeArchiveName(member)) {
-            error = QObject::tr("Archive contains an unsafe path: %1").arg(member.trimmed());
-            return false;
-        }
-    }
-    return true;
-}
+// R-03: ZIP/tar slip guard: any listing that contains a traversal or absolute
+// path is rejected by the caller before extraction.
 
 // R-06: only permit known installer programs. Prevents a corrupted task queue
 // or future code path from launching an arbitrary executable.
@@ -159,7 +136,17 @@ public:
     void cancelSession() {
         if (m_stallTimer) m_stallTimer->stop();
         if (m_reply) m_reply->abort();
-        if (m_process) { m_process->kill(); m_process->waitForFinished(3000); }
+        if (m_process) {
+            // Kill without waiting: the previous waitForFinished(3000) froze
+            // the UI thread on cancel. Every launch site already wires a
+            // finished handler that clears m_process, so letting the killed
+            // child settle asynchronously is safe.
+            QProcess *proc = m_process;
+            proc->kill();
+            connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                    proc, &QProcess::deleteLater);
+            m_process = nullptr;
+        }
         if (m_busy) fail(tr("使用者已取消安裝。"));
     }
 
@@ -177,6 +164,7 @@ private:
     void appendPrebuiltTasks(const QJsonObject &release);
     void appendPythonTasks(const QString &engineId, const QString &variantId);
     void runNext();
+    void startExtraction(const Task &task);
     void fail(const QString &message);
     void complete(const QJsonObject &manifest);
     void recomputeTotalWeight();
@@ -760,112 +748,37 @@ void BackendInstaller::Session::runNext()
             return;
         }
         // R-03: reject path traversal inside the archive before touching disk.
-        {
-            QString archiveError;
-            if (!validatePrebuiltArchive(task.filePath, archiveError)) {
-                fail(tr("封包包含不安全路徑，已拒絕解壓：%1").arg(archiveError));
-                return;
-            }
+        // Runs tar -tf asynchronously: a 600 MB+ archive can take tens of
+        // seconds to list, and the former synchronous validation waited for
+        // up to 60 s directly on the UI thread.
+        if (QStandardPaths::findExecutable("tar").isEmpty()) {
+            fail(tr("找不到 tar 執行檔，無法驗證封包內容。請安裝 Windows tar / bsdtar 後重試。"));
+            return;
         }
-        QProcess *tar = new QProcess(this);
-        m_process = tar;
-        m_recentOutput.clear();
-        tar->setProcessChannelMode(QProcess::MergedChannels);
-        const QString dest = task.isTar
-            ? QDir(task.targetDir).filePath(".staging/extract")
-            : task.targetDir;
-        QDir().mkpath(dest);
-        QStringList args;
-        QString program;
-        if (task.isTar) {
-            args << "-xf" << task.filePath << "-C" << dest << "--strip-components=1";
-            program = "tar";
-        } else {
-            // 優先嘗試 bsdtar 對 zip 的處理，失敗再回退到 PowerShell
-            // 使用 tar 可避免 Expand-Archive 的注入風險
-            if (QStandardPaths::findExecutable("tar").isEmpty()) {
-                // 寫入臨時 PowerShell 腳本，以 -File 參數傳遞路徑，避免命令列轉義問題。
-                const QString scriptDir = QDir(task.targetDir).filePath(".staging");
-                QDir().mkpath(scriptDir);
-                const QString scriptPath = QDir(scriptDir).filePath("extract.ps1");
-                QFile scriptFile(scriptPath);
-                if (scriptFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-                    scriptFile.write(QByteArrayLiteral(
-                        "param([Parameter(Mandatory=$true)][string]$LiteralPath, "
-                        "[Parameter(Mandatory=$true)][string]$DestinationPath)\n"
-                        "Expand-Archive -Force -LiteralPath $LiteralPath -DestinationPath $DestinationPath\n"));
-                    scriptFile.close();
-                }
-                args << "-NoProfile" << "-ExecutionPolicy" << "Bypass"
-                     << "-File" << scriptPath
-                     << "-LiteralPath" << task.filePath
-                     << "-DestinationPath" << dest;
-                program = "powershell";
-            } else {
-                args << "-xf" << task.filePath << "-C" << dest;
-                program = "tar";
-            }
-        }
-        tar->start(program, args);
-        connectProcessOutput(tar, 2000, false);
-        connect(tar, &QProcess::finished, this, [this, task, dest, tar](int code) {
-            if (m_process == tar) m_process = nullptr;
-            tar->deleteLater();
+        QProcess *lister = new QProcess(this);
+        m_process = lister;
+        lister->setProcessChannelMode(QProcess::SeparateChannels);
+        lister->start("tar", {"-tf", task.filePath});
+        connect(lister, &QProcess::errorOccurred, this, [this, lister](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart && m_process == lister)
+                fail(tr("找不到 tar 執行檔，無法驗證封包內容。請安裝 Windows tar / bsdtar 後重試。"));
+        });
+        connect(lister, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, task, lister](int exitCode) {
+            if (m_process == lister) m_process = nullptr;
+            const QString listing = QString::fromLocal8Bit(lister->readAllStandardOutput());
+            lister->deleteLater();
             if (!m_busy) return;
-            const QString out = m_recentOutput.trimmed().right(400);
-            m_recentOutput.clear();
-            if (code != 0) { fail(tr("解壓失敗（代碼 %1）：%2").arg(code).arg(out)); return; }
-            if (task.isTar) {
-                QDirIterator it(dest, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-                while (it.hasNext()) {
-                    const QString src = it.next();
-                    const QString rel = QDir(dest).relativeFilePath(src);
-                    const QString target = QDir(task.targetDir).filePath(rel);
-                    if (it.fileInfo().isDir()) QDir().mkpath(target);
-                    else { QDir().mkpath(QFileInfo(target).absolutePath()); QFile::remove(target); QFile::copy(src, target); }
-                }
-                QDir(dest).removeRecursively();
-            } else {
-                QDirIterator it(dest, QDir::Dirs | QDir::NoDotAndDotDot);
-                while (it.hasNext()) {
-                    const QString path = it.next();
-                    if (it.fileName().startsWith(QStringLiteral("whisper.cpp-"))) {
-                        const QString shortName = QDir(dest).filePath(QStringLiteral("s"));
-                        if (QDir(shortName).exists()) QDir(shortName).removeRecursively();
-                        // D-06: rename 無原子性，失敗時嘗試複製並回滾
-                        if (!QDir().rename(path, shortName)) {
-                            emitLog(tr("重命名失敗，嘗試複製..."));
-                            // 遞歸複製作為回退
-                            QDirIterator srcIt(path, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-                            bool copyOk = true;
-                            while (srcIt.hasNext()) {
-                                const QString src = srcIt.next();
-                                const QString rel = QDir(path).relativeFilePath(src);
-                                const QString dst = QDir(shortName).filePath(rel);
-                                if (srcIt.fileInfo().isDir()) {
-                                    if (!QDir().mkpath(dst)) { copyOk = false; break; }
-                                } else {
-                                    QDir().mkpath(QFileInfo(dst).absolutePath());
-                                    if (!QFile::copy(src, dst)) { copyOk = false; break; }
-                                }
-                            }
-                            if (copyOk) {
-                                QDir(path).removeRecursively();
-                                emitLog(tr("已將源碼目錄複製為 %1").arg(QDir::toNativeSeparators(shortName)));
-                            } else {
-                                QDir(shortName).removeRecursively();
-                                fail(tr("無法縮短源碼目錄，將保留長路徑：%1").arg(path));
-                                // 不中斷流程，後續 isWhisperRoot 會遍歷子目錄容錯
-                                emitLog(tr("保留長路徑，重試配置。"));
-                            }
-                        } else {
-                            emitLog(tr("已將源碼目錄縮短為 %1").arg(QDir::toNativeSeparators(shortName)));
-                        }
-                        break;
+            if (exitCode == 0) {
+                for (const QString &member : listing.split('\n', Qt::SkipEmptyParts)) {
+                    if (!isSafeArchiveName(member)) {
+                        fail(tr("封包包含不安全路徑，已拒絕解壓：%1").arg(member.trimmed()));
+                        return;
                     }
                 }
             }
-            runNext();
+            // exitCode != 0: unreadable listing; let extraction report it.
+            startExtraction(task);
         });
         emitProgress(0, task.label);
         break;
@@ -1073,6 +986,111 @@ void BackendInstaller::Session::runNext()
         break;
     }
     }
+}
+
+void BackendInstaller::Session::startExtraction(const Task &task)
+{
+    m_recentOutput.clear();
+    QProcess *tar = new QProcess(this);
+    m_process = tar;
+    tar->setProcessChannelMode(QProcess::MergedChannels);
+    const QString dest = task.isTar
+        ? QDir(task.targetDir).filePath(".staging/extract")
+        : task.targetDir;
+    QDir().mkpath(dest);
+    QStringList args;
+    QString program;
+    if (task.isTar) {
+        args << "-xf" << task.filePath << "-C" << dest << "--strip-components=1";
+        program = "tar";
+    } else {
+        // 優先嘗試 bsdtar 對 zip 的處理，失敗再回退到 PowerShell
+        // 使用 tar 可避免 Expand-Archive 的注入風險
+        if (QStandardPaths::findExecutable("tar").isEmpty()) {
+            // 寫入臨時 PowerShell 腳本，以 -File 參數傳遞路徑，避免命令列轉義問題。
+            const QString scriptDir = QDir(task.targetDir).filePath(".staging");
+            QDir().mkpath(scriptDir);
+            const QString scriptPath = QDir(scriptDir).filePath("extract.ps1");
+            QFile scriptFile(scriptPath);
+            if (scriptFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+                scriptFile.write(QByteArrayLiteral(
+                    "param([Parameter(Mandatory=$true)][string]$LiteralPath, "
+                    "[Parameter(Mandatory=$true)][string]$DestinationPath)\n"
+                    "Expand-Archive -Force -LiteralPath $LiteralPath -DestinationPath $DestinationPath\n"));
+                scriptFile.close();
+            }
+            args << "-NoProfile" << "-ExecutionPolicy" << "Bypass"
+                 << "-File" << scriptPath
+                 << "-LiteralPath" << task.filePath
+                 << "-DestinationPath" << dest;
+            program = "powershell";
+        } else {
+            args << "-xf" << task.filePath << "-C" << dest;
+            program = "tar";
+        }
+    }
+    tar->start(program, args);
+    connectProcessOutput(tar, 2000, false);
+    connect(tar, &QProcess::finished, this, [this, task, dest, tar](int code) {
+        if (m_process == tar) m_process = nullptr;
+        tar->deleteLater();
+        if (!m_busy) return;
+        const QString out = m_recentOutput.trimmed().right(400);
+        m_recentOutput.clear();
+        if (code != 0) { fail(tr("解壓失敗（代碼 %1）：%2").arg(code).arg(out)); return; }
+        if (task.isTar) {
+            QDirIterator it(dest, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString src = it.next();
+                const QString rel = QDir(dest).relativeFilePath(src);
+                const QString target = QDir(task.targetDir).filePath(rel);
+                if (it.fileInfo().isDir()) QDir().mkpath(target);
+                else { QDir().mkpath(QFileInfo(target).absolutePath()); QFile::remove(target); QFile::copy(src, target); }
+            }
+            QDir(dest).removeRecursively();
+        } else {
+            QDirIterator it(dest, QDir::Dirs | QDir::NoDotAndDotDot);
+            while (it.hasNext()) {
+                const QString path = it.next();
+                if (it.fileName().startsWith(QStringLiteral("whisper.cpp-"))) {
+                    const QString shortName = QDir(dest).filePath(QStringLiteral("s"));
+                    if (QDir(shortName).exists()) QDir(shortName).removeRecursively();
+                    // D-06: rename 無原子性，失敗時嘗試複製並回滾
+                    if (!QDir().rename(path, shortName)) {
+                        emitLog(tr("重命名失敗，嘗試複製..."));
+                        // 遞歸複製作為回退
+                        QDirIterator srcIt(path, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+                        bool copyOk = true;
+                        while (srcIt.hasNext()) {
+                            const QString src = srcIt.next();
+                            const QString rel = QDir(path).relativeFilePath(src);
+                            const QString dst = QDir(shortName).filePath(rel);
+                            if (srcIt.fileInfo().isDir()) {
+                                if (!QDir().mkpath(dst)) { copyOk = false; break; }
+                            } else {
+                                QDir().mkpath(QFileInfo(dst).absolutePath());
+                                if (!QFile::copy(src, dst)) { copyOk = false; break; }
+                            }
+                        }
+                        if (copyOk) {
+                            QDir(path).removeRecursively();
+                            emitLog(tr("已將源碼目錄複製為 %1").arg(QDir::toNativeSeparators(shortName)));
+                        } else {
+                            QDir(shortName).removeRecursively();
+                            fail(tr("無法縮短源碼目錄，將保留長路徑：%1").arg(path));
+                            // 不中斷流程，後續 isWhisperRoot 會遍歷子目錄容錯
+                            emitLog(tr("保留長路徑，重試配置。"));
+                        }
+                    } else {
+                        emitLog(tr("已將源碼目錄縮短為 %1").arg(QDir::toNativeSeparators(shortName)));
+                    }
+                    break;
+                }
+            }
+        }
+        runNext();
+    });
+    emitProgress(0, task.label);
 }
 
 void BackendInstaller::Session::fail(const QString &message)

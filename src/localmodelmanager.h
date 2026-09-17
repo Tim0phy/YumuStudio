@@ -63,6 +63,7 @@ private:
     void downloadNext();
     void finish(bool ok, const QString &message);
     void fail(const QString &message);
+    void startArchiveExtraction(const QString &dir, const QString &archive);
     class QNetworkAccessManager *m_network = nullptr;
     class QNetworkReply *m_reply = nullptr;
     class QFile *m_file = nullptr;
