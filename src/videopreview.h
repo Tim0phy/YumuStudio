@@ -60,20 +60,6 @@ public:
 public slots:
     void seekTo(qint64 posMs);
 
-#ifdef YUMU_SELFTEST_PROBE
-    // Test-only read access used by the sandbox self-test harness. Kept out of
-    // production builds by the guard; playback state is surfaced so the harness
-    // can assert subtitle selection and seek behaviour without a display.
-    qint64 probeDuration() const;
-    qint64 probeCurrentPosition() const;
-    QString probeActiveSubtitleText() const;
-    QString probeOverlayGeometryDebug() const;
-    QString probeRenderHardwareOverlayDebug() const;
-    QString probeHardwareOverlayPixelDebug() const;
-    bool probeOverlayIsVisible() const;
-    QString probeOverlayParentDebug() const;
-#endif
-
 signals:
     void positionChanged(qint64 posMs);
     void durationChanged(qint64 durationMs);

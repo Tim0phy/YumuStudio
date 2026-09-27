@@ -30,7 +30,6 @@ signals:
 private:
     class Session;
     QString sessionKey(const QString &engineId, const QString &variantId) const;
-    Session *findSession(const QString &engineId, const QString &variantId) const;
     bool isPythonBusy() const;
     void enqueuePythonPending(const QString &engineId, const QString &variantId);
     void tryStartPendingPython();

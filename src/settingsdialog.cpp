@@ -318,7 +318,6 @@ QWidget *SettingsDialog::buildEnginePage() {
     backendLayout->addWidget(new QLabel(tr("Backend Variants")));
     backendLayout->addWidget(muted(tr("Each variant installs independently; multiple variants can coexist and tasks run with isolated commands without blocking.")));
     // 移除舊下拉（紅色圈），所有引擎統一以卡片列表展示（藍色圈）
-    m_installBackend = nullptr;
     auto *variantsContainer = new QWidget;
     m_backendVariantsLayout = new QVBoxLayout(variantsContainer);
     m_backendVariantsLayout->setContentsMargins(0, 6, 0, 0);
@@ -1083,7 +1082,8 @@ void SettingsDialog::showPage(int index) {
         m_navButtons[index]->setChecked(true);
     syncPreviewControls();
     const int cur = m_pages->currentIndex();
-    auto dir = (index > cur) ? FadeOverlay::FromRight : FadeOverlay::FromLeft;
+    const auto dir = (index > cur) ? StackAnimator::Direction::FromRight
+                                      : StackAnimator::Direction::FromLeft;
     // 180ms editorial slide+fade masks the ~80-120ms model list layout
     const bool animated = StackAnimator::animate(m_pages, index, 180, dir);
     if (!animated) {
@@ -1418,10 +1418,6 @@ void SettingsDialog::refreshBackendChoices(){
         m_backendVariantsLayout->addWidget(row);
     }
     if (parentWidget) parentWidget->setUpdatesEnabled(true);
-}
-void SettingsDialog::installSelectedBackend(){
-    // 下拉已移除，此函數保留僅為兼容舊調用；實際安裝由卡片按鈕直接驅動
-    Q_UNUSED(m_installBackend);
 }
 void SettingsDialog::refreshEngineDetails() {
     refreshBackendChoices();

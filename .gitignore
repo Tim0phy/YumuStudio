@@ -6,10 +6,12 @@ msvc/
 # --- Downloaded runtimes & provisioned engines (NOT source) ---
 bin/
 YumuStudio_Portable/
+YumuStudio_v2_Portable/
 .hash-downloads/
 
 # --- Releases / installers ---
 Releases/
+YumuStudio_v2_Portable.zip
 
 # --- Internal / audit ---
 _audit/

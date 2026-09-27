@@ -69,7 +69,6 @@ private:
     void refreshLanguageChoices();
     void refreshEngineDetails();
     void refreshBackendChoices();
-    void installSelectedBackend();
     void rebuildModelList();
     void checkEngineUpdates();
     void importModelFolder(const LocalModelSpec &spec);
@@ -94,7 +93,6 @@ private:
     QLabel *m_engineVersion = nullptr;
     QLabel *m_engineUpdateStatus = nullptr;
     QPushButton *m_checkUpdatesButton = nullptr;
-    QPushButton *m_installBackend = nullptr;
     QPlainTextEdit *m_backendLog = nullptr;
     BackendInstaller *m_backendInstaller = nullptr;
     // Per-variant 卡片（無下拉、無綠色進度條、各變體獨立命令行）

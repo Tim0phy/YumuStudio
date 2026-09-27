@@ -96,7 +96,6 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `-DCMAKE_PREFIX_PATH=...` | （必填） | Qt 6 MSVC 安裝路徑 |
-| `-DYUMU_BUILD_SELFTEST=ON` | OFF | 額外編譯開發者自測工具 `yumu_selftest.exe`（下載管線／斷句／磁吸對齊／詞庫測試），一般用户無需開啟 |
 | `-DYUMU_ENABLE_VULKAN=OFF` | ON | 僅在使用內置 whisper.cpp 靜態連結時有意義，一般建置不用理會 |
 
 ---
@@ -145,17 +144,3 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 | 建置成功但啟動即閃退 | 以 windeployqt 部署 DLL（見第四節），不要只複製 exe |
 | 轉寫時提示找不到 whisper.cpp 後端 | 到「設定 → 音訊轉寫引擎」安裝後端，或在進階設定手動指定 whisper-cli.exe |
 
----
-
-## 八、開發者自測（可選）
-
-```powershell
-cmake -B build -S . -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0\msvc2022_64" -DYUMU_BUILD_SELFTEST=ON
-cmake --build build --config Release --target yumu_selftest
-build\Release\yumu_selftest.exe install whisper.cpp cpu   # 測試引擎下載
-build\Release\yumu_selftest.exe model whisper.cpp tiny    # 測試模型下載
-build\Release\yumu_selftest.exe tools                     # 斷句/磁吸/詞庫單元測試
-build\Release\yumu_selftest.exe list                      # 列出沙盒已安裝項目
-```
-
-所有測試產物都隔離在 `build\Release\sandbox\`，不會影響正式設定。

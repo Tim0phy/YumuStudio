@@ -33,6 +33,9 @@ public:
     void transcribe(const QString &videoPath, const WhisperParams &params);
     void stop();
     bool isBusy() const { return m_busy; }
+    // True when the current job was cancelled by the user: the worker reports such a
+    // job as finished(false, "stopped") and the UI must not call it a failure.
+    bool stopRequested() const { return m_stopRequested.load(std::memory_order_relaxed); }
 
 signals:
     void progressChanged(int pct, const QString &msg);
@@ -45,6 +48,6 @@ private:
     QPointer<QThread> m_thread;
     WhisperWorker *m_worker = nullptr;
     std::atomic<qint64> m_childProcessId{0};
-    bool m_stopRequested = false;
+    std::atomic<bool> m_stopRequested{false};
     void killChildProcess();
 };

@@ -120,6 +120,22 @@ inline bool isAllowedDownloadUrl(const QUrl &url) {
     return isAllowedDownloadHost(url.host());
 }
 
+// Release/update metadata is separate from binary/model downloads: the API
+// host is trusted for small JSON/XML/HTML responses only, never as an
+// artifact origin.
+inline QStringList allowedMetadataHosts() {
+    return {
+        QStringLiteral("api.github.com"),
+        QStringLiteral("github.com"),
+        QStringLiteral("www.github.com"),
+    };
+}
+
+inline bool isAllowedMetadataUrl(const QUrl &url) {
+    const QString host = url.host().trimmed().toLower();
+    return allowedMetadataHosts().contains(host);
+}
+
 // Validates a redirect.  Returns false for downgrades from HTTPS to HTTP
 // unless the original request was already HTTP, or when the target host is
 // not in the allowlist.
@@ -130,6 +146,15 @@ inline bool isAllowedRedirect(const QUrl &from, const QUrl &to) {
         return false;
     }
     return isAllowedDownloadUrl(to);
+}
+
+inline bool isAllowedMetadataRedirect(const QUrl &from, const QUrl &to) {
+    if (!to.isValid() || to.host().isEmpty()) return false;
+    if (from.scheme().toLower() == QLatin1String("https") &&
+        to.scheme().toLower() != QLatin1String("https")) {
+        return false;
+    }
+    return isAllowedMetadataUrl(to);
 }
 
 // ---------------------------------------------------------------------------

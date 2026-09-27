@@ -1,222 +1,199 @@
 #include "stackanimator.h"
-#include <QPainter>
+
 #include <QEasingCurve>
+#include <QPainter>
 #include <QPointer>
+#include <QStackedWidget>
 #include <QVariantAnimation>
 
-FadeOverlay::FadeOverlay(QStackedWidget *parent, const QPixmap &from, const QPixmap &to)
-    : QWidget(parent), m_from(from), m_to(to) {
-    setAttribute(Qt::WA_TransparentForMouseEvents, false);
-    setAttribute(Qt::WA_NoSystemBackground, true);
-    setAutoFillBackground(false);
-    // Cover the entire stack
-    if (parent) resize(parent->size());
-    hide();
-}
+#include <functional>
+#include <utility>
 
-void FadeOverlay::setProgress(qreal p) {
-    m_progress = qBound(0.0, p, 1.0);
-    update();
-}
+namespace {
 
-void FadeOverlay::resizeEvent(QResizeEvent *e) {
-    QWidget::resizeEvent(e);
-    update();
-}
-
-void FadeOverlay::paintEvent(QPaintEvent *) {
-    if (m_from.isNull() && m_to.isNull()) return;
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, false);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    // Editorial: subtle slide + cross-fade. Slide distance scales with width
-    // but stays restrained (12-36px) to keep the magazine grid feeling sharp.
-    int slide = 24;
-    if (width() > 1000) slide = 32;
-    else if (width() > 600) slide = 20;
-    if (m_direction == FadeOnly) slide = 0;
-
-    qreal fromOffset = 0, toOffset = 0;
-    if (m_direction == FromRight) {
-        fromOffset = -m_progress * slide;
-        toOffset = (1.0 - m_progress) * slide;
-    } else if (m_direction == FromLeft) {
-        fromOffset = m_progress * slide;
-        toOffset = -(1.0 - m_progress) * slide;
+class FadeOverlay final : public QWidget {
+public:
+    FadeOverlay(QWidget *parent, const QPixmap &from, const QPixmap &to)
+        : QWidget(parent), m_from(from), m_to(to) {
+        setAttribute(Qt::WA_NoSystemBackground, true);
     }
 
-    // Ensure pixmaps map to overlay size (handle DPI)
-    auto drawPix = [&](const QPixmap &pm, qreal offsetX, qreal opacity) {
-        if (pm.isNull()) return;
-        p.setOpacity(opacity);
-        // Center pixmap if size mismatch (e.g. stack resized since capture)
-        int x = int(offsetX);
-        int y = (height() - pm.height() / pm.devicePixelRatio()) / 2;
-        // If pixmap size equals overlay, just draw at offset
-        if (pm.width() / pm.devicePixelRatio() == width() && pm.height() / pm.devicePixelRatio() == height()) {
-            p.drawPixmap(x, 0, pm);
-        } else {
-            // Scale to fit while keeping aspect (should not happen, but safe)
-            QRect target(x, 0, width(), height());
-            p.drawPixmap(target, pm, pm.rect());
-            Q_UNUSED(y);
+    void setDirection(StackAnimator::Direction direction) { m_direction = direction; }
+
+    void setProgress(qreal progress) {
+        m_progress = qBound(0.0, progress, 1.0);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (m_from.isNull() && m_to.isNull()) return;
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+        int slide = 24;
+        if (width() > 1000) slide = 32;
+        else if (width() > 600) slide = 20;
+        if (m_direction == StackAnimator::Direction::FadeOnly) slide = 0;
+
+        qreal fromOffset = 0;
+        qreal toOffset = 0;
+        if (m_direction == StackAnimator::Direction::FromRight) {
+            fromOffset = -m_progress * slide;
+            toOffset = (1.0 - m_progress) * slide;
+        } else if (m_direction == StackAnimator::Direction::FromLeft) {
+            fromOffset = m_progress * slide;
+            toOffset = -(1.0 - m_progress) * slide;
         }
-    };
 
-    // From fades out, To fades in
-    drawPix(m_from, fromOffset, 1.0 - m_progress);
-    drawPix(m_to, toOffset, m_progress);
-}
+        const auto drawPixmap = [&](const QPixmap &pixmap, qreal offsetX, qreal opacity) {
+            if (pixmap.isNull()) return;
+            painter.setOpacity(opacity);
+            const int x = int(offsetX);
+            if (pixmap.width() / pixmap.devicePixelRatio() == width()
+                && pixmap.height() / pixmap.devicePixelRatio() == height()) {
+                painter.drawPixmap(x, 0, pixmap);
+            } else {
+                painter.drawPixmap(QRect(x, 0, width(), height()), pixmap, pixmap.rect());
+            }
+        };
 
-namespace StackAnimator {
-
-static QPixmap grabWidget(QWidget *w) {
-    if (!w) return QPixmap();
-    // Ensure widget has a valid size
-    if (w->width() <= 0 || w->height() <= 0) return QPixmap();
-    // Try grab() first (handles hidden widgets via render)
-    QPixmap pm = w->grab();
-    if (!pm.isNull()) return pm;
-    // Fallback: manual render
-    QPixmap fallback(w->size());
-    fallback.fill(Qt::transparent);
-    w->render(&fallback);
-    return fallback;
-}
-
-bool animate(QStackedWidget *stack, int newIndex, int duration, FadeOverlay::Direction dir) {
-    if (!stack) return false;
-    if (newIndex < 0 || newIndex >= stack->count()) return false;
-    const int cur = stack->currentIndex();
-    if (cur == newIndex) return false;
-    if (!stack->isVisible()) {
-        stack->setCurrentIndex(newIndex);
-        return false;
+        drawPixmap(m_from, fromOffset, 1.0 - m_progress);
+        drawPixmap(m_to, toOffset, m_progress);
     }
-    QWidget *curr = stack->widget(cur);
-    QWidget *next = stack->widget(newIndex);
-    if (!curr || !next) {
-        stack->setCurrentIndex(newIndex);
-        return false;
-    }
-    // If an animation is already running, snap it to its target and continue
+
+private:
+    QPixmap m_from;
+    QPixmap m_to;
+    qreal m_progress = 0.0;
+    StackAnimator::Direction m_direction = StackAnimator::Direction::FromRight;
+};
+
+void removeExistingOverlay(QStackedWidget *stack) {
     for (QObject *child : stack->children()) {
-        if (auto *existing = dynamic_cast<FadeOverlay*>(child)) {
+        if (auto *existing = dynamic_cast<FadeOverlay *>(child)) {
             existing->deleteLater();
             break;
         }
     }
+}
 
-    // Ensure both widgets have been laid out at stack size
-    const QSize sz = stack->size();
-    if (sz.isEmpty()) {
-        stack->setCurrentIndex(newIndex);
-        return false;
-    }
-    // Make sure next widget is polished and has correct geometry for grab
-    next->resize(sz);
-    // Process layout so grab captures up-to-date content (e.g. after syncPreviewControls)
-    // Use singleShot to let layout happen, but we need pixmap now, so force polish
-    next->ensurePolished();
-    curr->ensurePolished();
+void startOverlayAnimation(QStackedWidget *stack, const QPixmap &from, const QPixmap &to,
+                           StackAnimator::Direction direction, int duration,
+                           std::function<void()> onFinished = {}) {
+    removeExistingOverlay(stack);
 
-    QPixmap pixCurr = grabWidget(curr);
-    QPixmap pixNext = grabWidget(next);
-
-    // If either grab failed (e.g. widget not yet shown), fallback to instant
-    if (pixCurr.isNull() && pixNext.isNull()) {
-        stack->setCurrentIndex(newIndex);
-        return false;
-    }
-    if (pixCurr.isNull()) pixCurr = QPixmap(sz);
-    if (pixNext.isNull()) pixNext = QPixmap(sz);
-    // Fill transparent if needed
-    if (pixCurr.isNull()) pixCurr = QPixmap(sz);
-    if (pixNext.isNull()) pixNext = QPixmap(sz);
-
-    // Create overlay and animate with editorial easing
-    auto *overlay = new FadeOverlay(stack, pixCurr, pixNext);
-    overlay->setDuration(qBound(80, duration, 400));
-    overlay->setDirection(dir);
-    overlay->resize(sz);
+    auto *overlay = new FadeOverlay(stack, from, to);
+    overlay->setDirection(direction);
+    overlay->resize(stack->size());
     overlay->show();
     overlay->raise();
 
-    auto *anim = new QVariantAnimation(overlay);
-    anim->setDuration(overlay->duration());
-    anim->setStartValue(0.0);
-    anim->setEndValue(1.0);
-    anim->setEasingCurve(QEasingCurve::OutCubic);
-    QObject::connect(anim, &QVariantAnimation::valueChanged, overlay, [overlay](const QVariant &v){
-        overlay->setProgress(v.toReal());
-    });
-    QPointer<QStackedWidget> guard(stack);
-    QObject::connect(anim, &QVariantAnimation::finished, overlay, [guard, newIndex, overlay, anim]() {
-        if (guard) {
-            const bool blocked = guard->blockSignals(true);
-            guard->setCurrentIndex(newIndex);
-            guard->blockSignals(blocked);
-            if (auto *w = guard->widget(newIndex)) w->update();
-        }
-        anim->deleteLater();
+    auto *animation = new QVariantAnimation(overlay);
+    animation->setDuration(duration);
+    animation->setStartValue(0.0);
+    animation->setEndValue(1.0);
+    animation->setEasingCurve(QEasingCurve::OutCubic);
+    QObject::connect(animation, &QVariantAnimation::valueChanged, overlay,
+                     [overlay](const QVariant &value) { overlay->setProgress(value.toReal()); });
+    QObject::connect(animation, &QVariantAnimation::finished, overlay,
+                     [overlay, onFinished = std::move(onFinished)]() {
+        if (onFinished) onFinished();
         overlay->deleteLater();
     });
-    anim->start(QAbstractAnimation::DeleteWhenStopped);
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+} // namespace
+
+namespace StackAnimator {
+
+bool animate(QStackedWidget *stack, int newIndex, int duration, Direction direction) {
+    if (!stack) return false;
+    if (newIndex < 0 || newIndex >= stack->count()) return false;
+
+    const int currentIndex = stack->currentIndex();
+    if (currentIndex == newIndex) return false;
+    if (!stack->isVisible()) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
+
+    QWidget *current = stack->widget(currentIndex);
+    QWidget *next = stack->widget(newIndex);
+    if (!current || !next) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
+
+    const QSize size = stack->size();
+    if (size.isEmpty()) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
+
+    next->resize(size);
+    current->ensurePolished();
+    next->ensurePolished();
+
+    QPixmap currentPixmap = current->grab();
+    QPixmap nextPixmap = next->grab();
+    if (currentPixmap.isNull() && nextPixmap.isNull()) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
+
+    if (currentPixmap.isNull()) {
+        currentPixmap = QPixmap(size);
+        currentPixmap.fill(Qt::transparent);
+    }
+    if (nextPixmap.isNull()) {
+        nextPixmap = QPixmap(size);
+        nextPixmap.fill(Qt::transparent);
+    }
+
+    QPointer<QStackedWidget> stackGuard(stack);
+    startOverlayAnimation(stack, currentPixmap, nextPixmap, direction,
+                          qBound(80, duration, 400),
+                          [stackGuard, newIndex]() {
+        if (!stackGuard) return;
+        const bool signalsBlocked = stackGuard->blockSignals(true);
+        stackGuard->setCurrentIndex(newIndex);
+        stackGuard->blockSignals(signalsBlocked);
+        if (QWidget *page = stackGuard->widget(newIndex)) page->update();
+    });
     return true;
 }
 
 bool fadeIn(QStackedWidget *stack, int newIndex, int duration) {
     if (!stack) return false;
     if (newIndex < 0 || newIndex >= stack->count()) return false;
-    const int cur = stack->currentIndex();
-    if (cur == newIndex) return false;
+    if (stack->currentIndex() == newIndex) return false;
+
     QWidget *next = stack->widget(newIndex);
     if (!next) return false;
     if (!stack->isVisible()) {
         stack->setCurrentIndex(newIndex);
         return false;
     }
-    // Switch first so the first paint is immediate; the overlay only fades
-    // the new page in (one grab instead of two, no cross-fade wait).
-    for (QObject *child : stack->children()) {
-        if (auto *existing = dynamic_cast<FadeOverlay*>(child)) {
-            existing->deleteLater();
-            break;
-        }
-    }
-    const QSize sz = stack->size();
-    if (sz.isEmpty()) {
+
+    const QSize size = stack->size();
+    if (size.isEmpty()) {
         stack->setCurrentIndex(newIndex);
         return false;
     }
-    next->resize(sz);
+
+    next->resize(size);
     next->ensurePolished();
     stack->setCurrentIndex(newIndex);
     next->update();
-    QPixmap pixNext = grabWidget(next);
-    if (pixNext.isNull()) return false; // already switched; nothing to fade
 
-    auto *overlay = new FadeOverlay(stack, QPixmap(), pixNext);
-    overlay->setDuration(qBound(60, duration, 300));
-    overlay->setDirection(FadeOverlay::FadeOnly);
-    overlay->resize(sz);
-    overlay->show();
-    overlay->raise();
+    const QPixmap nextPixmap = next->grab();
+    if (nextPixmap.isNull()) return false;
 
-    auto *anim = new QVariantAnimation(overlay);
-    anim->setDuration(overlay->duration());
-    anim->setStartValue(0.0);
-    anim->setEndValue(1.0);
-    anim->setEasingCurve(QEasingCurve::OutCubic);
-    QObject::connect(anim, &QVariantAnimation::valueChanged, overlay, [overlay](const QVariant &v){
-        overlay->setProgress(v.toReal());
-    });
-    QObject::connect(anim, &QVariantAnimation::finished, overlay, [overlay, anim]() {
-        anim->deleteLater();
-        overlay->deleteLater();
-    });
-    anim->start(QAbstractAnimation::DeleteWhenStopped);
+    startOverlayAnimation(stack, QPixmap(), nextPixmap, Direction::FadeOnly,
+                          qBound(60, duration, 300));
     return true;
 }
 

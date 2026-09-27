@@ -142,9 +142,6 @@ QWidget *MainWindow::buildTopBar() {
     m_titleLabel->setObjectName("yumuTitle");
     m_titleLabel->setAlignment(Qt::AlignCenter);
     lay->addWidget(m_titleLabel, 0, Qt::AlignVCenter);
-    // Keep legacy pointers null-safe for retranslateUi remnants.
-    m_brandTitle = m_titleLabel;
-    m_statusText = nullptr;
     lay->addStretch();
 
     m_readyPill = new QFrame(topBar);
@@ -157,7 +154,6 @@ QWidget *MainWindow::buildTopBar() {
     m_readyDot->setFixedSize(12, 12);
     m_readyText = new QLabel(tr("Ready"), m_readyPill);
     m_readyText->setObjectName("readyText");
-    m_statusText = m_readyText;
     pillLay->addWidget(m_readyDot);
     pillLay->addWidget(m_readyText);
     lay->addWidget(m_readyPill, 0, Qt::AlignVCenter);
@@ -225,12 +221,6 @@ QWidget *MainWindow::buildWorkspace() {
     m_fileExportBtn = mkFile(tr("匯出"), tr("Export (Ctrl+E)"));
     m_toolSplitBtn = mkFile(tr("智慧斷句"), tr("Smart segmentation"));
     m_toolCutBtn = mkFile(tr("切點對齊"), tr("Cut detection & magnetic alignment"));
-    // Legacy aliases so retranslate/count logic keeps working.
-    m_openQuickButton = m_fileOpenBtn;
-    m_importQuickButton = m_fileImportBtn;
-    m_transcribeQuickButton = m_fileTranscribeBtn;
-    m_translateQuickButton = m_fileTranslateBtn;
-    m_exportQuickButton = m_fileExportBtn;
     m_fileOpenBtn->setProperty("active", true);
     // Clicking a file-bar button marks it active (new pastel selected state).
     auto markFileActive = [this](QPushButton *btn) {
@@ -636,7 +626,6 @@ void MainWindow::retranslateUi() {
                        ? tr("Yumu Studio")
                        : tr("Yumu Studio — ") + QFileInfo(m_currentVideoPath).fileName());
     if (m_titleLabel) m_titleLabel->setText(tr("Yumu Studio"));
-    if (m_brandTitle && m_brandTitle != m_titleLabel) m_brandTitle->setText(tr("Yumu Studio"));
     if (m_navWorkspaceAction) m_navWorkspaceAction->setText(tr("工作區"));
     if (m_navSettingsAction) m_navSettingsAction->setText(tr("設定"));
     if (m_fileOpenBtn) { m_fileOpenBtn->setText(tr("開啟")); m_fileOpenBtn->setToolTip(tr("Open video (Ctrl+O)")); }
@@ -647,11 +636,6 @@ void MainWindow::retranslateUi() {
     if (m_toolSplitBtn) { m_toolSplitBtn->setText(tr("智慧斷句")); m_toolSplitBtn->setToolTip(tr("Smart segmentation")); }
     if (m_toolCutBtn) { m_toolCutBtn->setText(tr("切點對齊")); m_toolCutBtn->setToolTip(tr("Cut detection & magnetic alignment")); }
     if (m_stopTranscribeButton) m_stopTranscribeButton->setText(tr("停止"));
-    if (m_openQuickButton && m_openQuickButton != m_fileOpenBtn) m_openQuickButton->setText(tr("開啟"));
-    if (m_importQuickButton && m_importQuickButton != m_fileImportBtn) m_importQuickButton->setText(tr("匯入SRT"));
-    if (m_transcribeQuickButton && m_transcribeQuickButton != m_fileTranscribeBtn) m_transcribeQuickButton->setText(tr("轉寫"));
-    if (m_translateQuickButton && m_translateQuickButton != m_fileTranslateBtn) m_translateQuickButton->setText(tr("翻譯"));
-    if (m_exportQuickButton && m_exportQuickButton != m_fileExportBtn) m_exportQuickButton->setText(tr("匯出"));
     if (m_lowResCheck) { m_lowResCheck->setText(tr("低清預覽")); m_lowResCheck->setToolTip(tr("只影響預覽流暢度，不影響最終匯出畫質")); }
     if (m_fpsLabel) { m_fpsLabel->setText(tr("幀率")); m_fpsLabel->setToolTip(tr("預覽幀率上限")); }
     if (m_hardwareCheck) { m_hardwareCheck->setText(tr("硬體解碼")); m_hardwareCheck->setToolTip(tr("開啟用 GPU 硬解，關閉則強制 CPU 軟解，需重新載入影片")); }
@@ -819,8 +803,13 @@ void MainWindow::connectSignals() {
     connect(translateShortcut, &QShortcut::activated, this, &MainWindow::startTranslation);
     auto *exportShortcut = new QShortcut(QKeySequence("Ctrl+E"), this);
     connect(exportShortcut, &QShortcut::activated, this, &MainWindow::startExport);
+    // The About page advertises Ctrl+Shift+E for the advanced export dialog, but the
+    // shortcut was never re-registered when the FILE/TOOLS menus were dropped.
+    auto *advancedExportShortcut = new QShortcut(QKeySequence("Ctrl+Shift+E"), this);
+    connect(advancedExportShortcut, &QShortcut::activated, this, &MainWindow::startAdvancedExport);
     auto *previewShortcut = new QShortcut(QKeySequence("Ctrl+Shift+T"), this);
-    connect(previewShortcut, &QShortcut::activated, this, &MainWindow::showTranslationPreview);    connect(m_model, &SubtitleModel::entriesChanged, m_waveform,
+    connect(previewShortcut, &QShortcut::activated, this, &MainWindow::showTranslationPreview);
+    connect(m_model, &SubtitleModel::entriesChanged, m_waveform,
             QOverload<>::of(&QWidget::update));
     // Editorial folio: keep manuscript count in sync (folio ledger)
     connect(m_model, &SubtitleModel::entriesChanged, this, [this] {
@@ -994,7 +983,12 @@ void MainWindow::onTranscriptionFinished(bool ok, const QString &err) {
     if (m_stopTranscribeButton) m_stopTranscribeButton->setVisible(false);
     endTask();
     m_model->reIndex();
-    if (!ok) QMessageBox::warning(this, tr("Transcription failed"), err);
+    if (!ok) {
+        // A user-initiated stop settles as a failed job; report it as a stop, not as
+        // a transcription error the user has to dismiss.
+        if (m_whisper && m_whisper->stopRequested()) updateStatusBar(tr("已由使用者停止轉寫。"));
+        else QMessageBox::warning(this, tr("Transcription failed"), err);
+    }
     else     updateStatusBar(tr("Done: %1 subtitles generated").arg(m_model->rowCount()));
 }
 
@@ -1338,7 +1332,6 @@ void MainWindow::updateStatusBar(const QString &msg) {
         else if (msg == tr("Ready") || msg == tr("設定")) m_readyText->setText(msg);
         else m_readyText->setText(tr("Ready"));
     }
-    if (m_statusText && m_statusText != m_readyText) m_statusText->setText(msg);
 }
 
 void MainWindow::setProgress(int pct, const QString &msg) {
@@ -1392,14 +1385,6 @@ void MainWindow::onGlossaryCardChanged() {
         m_model->entryAt(i).text = Glossary::applyToText(glossary, m_model->entryAt(i).text);
     emit m_model->entriesChanged();
     updateStatusBar(tr("已套用新詞庫到現有字幕"));
-}
-
-void MainWindow::syncFileBarActive() {
-    if (m_fileOpenBtn) {
-        m_fileOpenBtn->setProperty("active", true);
-        m_fileOpenBtn->style()->unpolish(m_fileOpenBtn);
-        m_fileOpenBtn->style()->polish(m_fileOpenBtn);
-    }
 }
 
 bool MainWindow::hasActiveTask() const {

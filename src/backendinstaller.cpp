@@ -1,11 +1,12 @@
 #include "backendinstaller.h"
 #include "archiveutil.h"
 #include "backendcatalog.h"
+#include "downloadjob.h"
 #include "hardwareprobe.h"
+#include "releaseresolver.h"
 #include "securitypolicy.h"
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -13,22 +14,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QHash>
-#include <QJsonArray>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QPointer>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTimer>
-#include <QElapsedTimer>
 #include <QUrl>
-#include <QUrlQuery>
 #include <QDateTime>
 
-#include <algorithm>
 
 static const char *kEmbeddablePythonUrl =
     "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip";
@@ -55,6 +45,7 @@ static const char *kGetPipUrl =
 // matching the hash and the download fails loudly, which is the intended signal.
 static const char *kGetPipMirrorUrl = "https://bootstrap.pypa.io/get-pip.py";
 static const char *kGetPipSha256 = "fb24e693bab954209a063d90953621412ccad4a500905a726286e038f508ddf6";
+
 
 // ---------------------------------------------------------------------------
 // helpers shared with sessions
@@ -100,8 +91,8 @@ public:
         QString label;
         int weight = 1;
         QString url;
+        QList<DownloadJob::Source> sources;
         QString filePath;
-        QString digest;
         QString targetDir;
         bool isTar = false;
         QJsonObject releaseJson;
@@ -117,7 +108,34 @@ public:
     Session(BackendInstaller *host, const QString &engineId, const QString &variantId)
         : QObject(host), m_host(host), m_engineId(engineId), m_variantId(variantId)
     {
-        m_network = new QNetworkAccessManager(this);
+        m_releaseResolver = new ReleaseResolver(this);
+        connect(m_releaseResolver, &ReleaseResolver::logLine, this,
+                [this](const QString &line) { emitLog(line); });
+        connect(m_releaseResolver, &ReleaseResolver::finished, this,
+                [this](bool ok, const QString &tag, const ReleaseResolver::Asset &asset,
+                       const QString &message) {
+            if (!m_busy) return;
+            if (m_currentTaskWeight > 0) m_doneWeight += m_currentTaskWeight;
+            if (ok) {
+                m_releaseJson = QJsonObject{{"tag_name", tag}};
+                appendPrebuiltTasks(tag, asset);
+                recomputeTotalWeight();
+                runNext();
+                return;
+            }
+
+            emitLog(message);
+            bool found = false;
+            const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
+            if (found && !spec.fallbackAssets.isEmpty()) {
+                emitLog(tr("改用內建 last-known-good 版本來源。"));
+                appendPrebuiltTasks({}, {});
+                recomputeTotalWeight();
+                runNext();
+                return;
+            }
+            fail(message);
+        });
         bool found = false;
         const BackendSpec spec = BackendCatalog::find(engineId, variantId, &found);
         m_needsPython = found && spec.needsPython;
@@ -134,8 +152,8 @@ public:
     }
 
     void cancelSession() {
-        if (m_stallTimer) m_stallTimer->stop();
-        if (m_reply) m_reply->abort();
+        if (m_releaseResolver && m_releaseResolver->isRunning()) m_releaseResolver->cancel();
+        if (m_downloadJob && m_downloadJob->isRunning()) m_downloadJob->cancel();
         if (m_process) {
             // Kill without waiting: the previous waitForFinished(3000) froze
             // the UI thread on cancel. Every launch site already wires a
@@ -161,7 +179,7 @@ private:
     }
 
     void beginInstall(const QString &engineId, const QString &variantId);
-    void appendPrebuiltTasks(const QJsonObject &release);
+    void appendPrebuiltTasks(const QString &releaseTag, const ReleaseResolver::Asset &asset);
     void appendPythonTasks(const QString &engineId, const QString &variantId);
     void runNext();
     void startExtraction(const Task &task);
@@ -184,13 +202,10 @@ private:
     int m_totalWeight = 0;
     QJsonObject m_releaseJson;
     QString m_downloadedArchive;
+    ReleaseResolver *m_releaseResolver = nullptr;
+    DownloadJob *m_downloadJob = nullptr;
     QJsonObject m_manifest;
 
-    QNetworkAccessManager *m_network = nullptr;
-    // QPointer: auto-nulls when the reply is destroyed, so the download stall
-    // watchdog can never dereference a freed QNetworkReply (use-after-free crash).
-    QPointer<QNetworkReply> m_reply;
-    QFile *m_file = nullptr;
     QProcess *m_process = nullptr;
 
     QString m_currentDownloadLabel;
@@ -199,21 +214,9 @@ private:
     int m_currentTaskWeight = 0;
     bool m_downloadCounted = false;
     QString m_recentOutput;
-    // Host of a redirect we refused (not in the download allowlist), recorded
-    // so the abort can be reported by cause instead of "Operation canceled".
-    QString m_redirectRejectedHost;
-    // Set once when the primary get-pip.py URL fails and we re-queue the same
-    // download from the bootstrap.pypa.io mirror, so the fallback runs at most
-    // once per provisioning run (no infinite retry loop).
-    bool m_retriedPipMirror = false;
     // Maps a wheel URL to the verified local file path downloaded earlier.
     QHash<QString, QString> m_wheelPathMap;
 
-    // Download stall watchdog (R-01): abort only when no bytes have arrived for
-    // a long window, so GB-scale installs don't hang silently with no progress.
-    QTimer *m_stallTimer = nullptr;
-    QElapsedTimer m_downloadActivity;
-    qint64 m_lastActivityBytes = -1;
 };
 
 void BackendInstaller::Session::beginInstall(const QString &engineId, const QString &variantId)
@@ -226,7 +229,6 @@ void BackendInstaller::Session::beginInstall(const QString &engineId, const QStr
     m_downloadedArchive.clear();
     m_manifest = QJsonObject();
     m_queue.clear();
-    m_retriedPipMirror = false;
 
     const QString stage = BackendCatalog::variantDir(engineId, variantId);
     QDir().mkpath(stage);
@@ -259,58 +261,49 @@ void BackendInstaller::Session::beginInstall(const QString &engineId, const QStr
     resolve.type = TaskType::ResolveRelease;
     resolve.label = tr("查詢 %1 發佈資產").arg(spec.releaseRepo);
     resolve.weight = 1;
-    resolve.url = QString("https://api.github.com/repos/%1/releases/latest").arg(spec.releaseRepo);
+    resolve.url = QString("https://api.github.com/repos/%1/releases?per_page=30").arg(spec.releaseRepo);
     m_queue << resolve;
     runNext();
 }
 
-void BackendInstaller::Session::appendPrebuiltTasks(const QJsonObject &release)
+void BackendInstaller::Session::appendPrebuiltTasks(const QString &releaseTag,
+                                                     const ReleaseResolver::Asset &asset)
 {
     bool found = false;
     const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
     if (!found) { fail(tr("找不到後端規格。")); return; }
 
-    const QJsonArray assets = release.value("assets").toArray();
-    QString chosenUrl;
-    QString assetName;
-    QString digest;
-    struct AssetMatch { QString name; QString url; QString digest; int patternIndex; };
-    QList<AssetMatch> matches;
-    for (const QJsonValue &value : assets) {
-        const QJsonObject asset = value.toObject();
-        const QString name = asset.value("name").toString();
-        for (int patternIndex = 0; patternIndex < spec.assetPatterns.size(); ++patternIndex) {
-            if (QRegularExpression(spec.assetPatterns.at(patternIndex),
-                                   QRegularExpression::CaseInsensitiveOption).match(name).hasMatch()) {
-                matches << AssetMatch{name, asset.value("browser_download_url").toString(),
-                                      asset.value("digest").toString(), patternIndex};
-                break;
-            }
-        }
+    QList<DownloadJob::Source> sources;
+    if (!asset.name.isEmpty() && asset.url.isValid())
+        sources << DownloadJob::Source{asset.url, asset.sha256, asset.size};
+    for (const BackendAsset &fallback : spec.fallbackAssets) {
+        const QUrl fallbackUrl(fallback.url);
+        bool duplicate = false;
+        for (const DownloadJob::Source &source : sources)
+            if (source.url == fallbackUrl) { duplicate = true; break; }
+        if (!duplicate && fallbackUrl.isValid())
+            sources << DownloadJob::Source{fallbackUrl, fallback.sha256, fallback.size};
     }
-    if (!matches.isEmpty()) {
-        const auto versionScore = [](const QString &name) {
-            int highest = 0;
-            auto it = QRegularExpression(QStringLiteral("(\\d+)\\.(\\d+)")).globalMatch(name);
-            while (it.hasNext()) highest = qMax(highest, it.next().captured(1).toInt());
-            return highest;
-        };
-        std::stable_sort(matches.begin(), matches.end(),
-                         [&versionScore](const AssetMatch &a, const AssetMatch &b) {
-            if (a.patternIndex != b.patternIndex) return a.patternIndex < b.patternIndex;
-            return versionScore(a.name) > versionScore(b.name);
-        });
-        chosenUrl = matches.first().url;
-        assetName = matches.first().name;
-        digest = matches.first().digest;
-    }
-
-    if (chosenUrl.isEmpty()) {
-        fail(tr("在 %1 最新發佈中找不到符合 %2 的預編譯包。")
-                 .arg(spec.releaseRepo, BackendCatalog::variantLabel(m_variantId)));
+    if (sources.isEmpty()) {
+        fail(tr("找不到 %1 的可下載預編譯包，且沒有可用的內建備援。")
+                 .arg(BackendCatalog::variantLabel(m_variantId)));
         return;
     }
 
+    QString effectiveTag = releaseTag;
+    if (effectiveTag.isEmpty()) {
+        const QString path = sources.first().url.path();
+        const int marker = path.indexOf(QStringLiteral("/releases/download/"));
+        if (marker >= 0) {
+            const QString remainder = path.mid(marker + 18);
+            effectiveTag = remainder.section(QLatin1Char('/'), 0, 0);
+        }
+    }
+    m_releaseJson = QJsonObject{{"tag_name", effectiveTag}};
+
+    const QString assetName = !asset.name.isEmpty()
+        ? asset.name : spec.fallbackAssets.first().name;
+    emitLog(tr("目標發佈：%1").arg(effectiveTag));
     emitLog(tr("選用資產：%1").arg(assetName));
     const QString archive = QDir(BackendCatalog::variantDir(m_engineId, m_variantId))
                                .filePath(".staging/" + assetName);
@@ -318,9 +311,9 @@ void BackendInstaller::Session::appendPrebuiltTasks(const QJsonObject &release)
     download.type = TaskType::Download;
     download.label = tr("下載 %1").arg(assetName);
     download.weight = 8;
-    download.url = chosenUrl;
+    download.url = sources.first().url.toString();
     download.filePath = archive;
-    download.digest = digest;
+    download.sources = sources;
     download.targetDir = QFileInfo(archive).absolutePath();
     m_queue << download;
 
@@ -356,7 +349,9 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
         download.label = tr("下載 Python 執行環境");
         download.weight = 6;
         download.url = QString::fromLatin1(kEmbeddablePythonUrl);
-        download.digest = QStringLiteral("sha256:") + QString::fromLatin1(kEmbeddablePythonSha256);
+        download.sources = {{QUrl(QString::fromLatin1(kEmbeddablePythonUrl)),
+                            QStringLiteral("sha256:") + QString::fromLatin1(kEmbeddablePythonSha256),
+                            -1}};
         download.filePath = QDir(pyRoot).filePath(".download/python.zip");
         download.targetDir = pyRoot;
         m_queue << download;
@@ -396,7 +391,10 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
         getpip.label = tr("下載 pip 引導器");
         getpip.weight = 1;
         getpip.url = QString::fromLatin1(kGetPipUrl);
-        getpip.digest = QStringLiteral("sha256:") + QString::fromLatin1(kGetPipSha256);
+        const QString getPipDigest = QStringLiteral("sha256:")
+            + QString::fromLatin1(kGetPipSha256);
+        getpip.sources = {{QUrl(QString::fromLatin1(kGetPipUrl)), getPipDigest, -1},
+                          {QUrl(QString::fromLatin1(kGetPipMirrorUrl)), getPipDigest, -1}};
         getpip.filePath = QDir(pyRoot).filePath(".download/get-pip.py");
         getpip.targetDir = pyRoot;
         m_queue << getpip;
@@ -434,7 +432,9 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
                 wheel.url = package;
                 const QString fileName = QUrl(package).fileName();
                 wheel.filePath = QDir(pyRoot).filePath(".download/" + fileName);
-                wheel.digest = QStringLiteral("sha256:") + spec.pipPackageHashes.value(package);
+                wheel.sources = {{QUrl(package),
+                                  QStringLiteral("sha256:") + spec.pipPackageHashes.value(package),
+                                  -1}};
                 wheel.targetDir = pyRoot;
                 m_queue << wheel;
             }
@@ -501,7 +501,11 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
 
 void BackendInstaller::Session::runNext()
 {
-    if (m_reply || m_process) return;
+    if ((m_releaseResolver && m_releaseResolver->isRunning())
+        || (m_downloadJob && m_downloadJob->isRunning())
+        || m_process) {
+        return;
+    }
 
     if (m_queue.isEmpty()) {
         fail(tr("安裝流程結束但沒有產生有效結果。"));
@@ -515,222 +519,53 @@ void BackendInstaller::Session::runNext()
 
     switch (task.type) {
     case TaskType::ResolveRelease: {
-        emitLog(tr("→ %1").arg(task.url));
-        QNetworkRequest request(task.url);
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("YumuStudio/2.0"));
-        // SECURITY: reject HTTPS->HTTP downgrades and rely on final URL allowlist.
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                             QNetworkRequest::UserVerifiedRedirectPolicy);
-        // D-03: GitHub API 限流/網絡抖動時需超時，避免長時間掛起無進度
-        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferNetwork);
-        m_reply = m_network->get(request);
-        if (m_reply) {
-            connect(m_reply, &QNetworkReply::redirected, this, [this](const QUrl &target) {
-                if (!m_reply) return;
-                const QUrl targetUrl = m_reply->url().resolved(target);
-                if (SecurityPolicy::isAllowedRedirect(m_reply->url(), targetUrl))
-                    m_reply->redirectAllowed();
-                else {
-                    // Record why we refused; abort() alone would surface as a
-                    // generic "Operation canceled" that looks like a timeout.
-                    m_redirectRejectedHost = targetUrl.host();
-                    m_reply->abort();
-                }
-            });
-        }
+        bool found = false;
+        const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
+        if (!found) { fail(tr("找不到後端規格。")); return; }
         m_currentDownloadLabel = task.label;
         m_currentDownloadTotal = 0;
         m_currentDownloadReceived = 0;
         m_currentTaskWeight = task.weight;
-        QNetworkReply *resolveReply = m_reply;
-        const QPointer<QNetworkReply> safeResolveReply(m_reply);
-        QTimer::singleShot(30000, this, [this, safeResolveReply] {
-            if (safeResolveReply && safeResolveReply->isRunning()) {
-                emitLog(tr("查詢發佈資產逾時（30s），正在重試..."));
-                safeResolveReply->abort();
-            }
-        });
-        connect(m_reply, &QNetworkReply::finished, this, [this] {
-            const QByteArray data = m_reply->readAll();
-            const bool timeout = m_reply->error() == QNetworkReply::OperationCanceledError;
-            const bool ok = m_reply->error() == QNetworkReply::NoError;
-            const QString err = m_reply->errorString();
-            m_reply->deleteLater(); m_reply = nullptr;
-            if (!ok) {
-                const QString msg = timeout ? tr("查詢發佈資產逾時，請檢查網絡或稍後重試（%1）").arg(err)
-                                            : tr("查詢發佈資產失敗：%1").arg(err);
-                fail(msg); return;
-            }
-            QJsonParseError parseError;
-            const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-                fail(tr("發佈資產清單格式錯誤。")); return;
-            }
-            m_releaseJson = doc.object();
-            appendPrebuiltTasks(m_releaseJson);
-            recomputeTotalWeight();
-            runNext();
-        });
+        m_releaseResolver->resolve(spec.releaseRepo, spec.assetPatterns);
         emitProgress(0, task.label);
         break;
     }
     case TaskType::Download: {
-        QDir().mkpath(QFileInfo(task.filePath).absolutePath());
-        m_file = new QFile(task.filePath, this);
-        if (!m_file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            fail(tr("無法建立下載檔案：%1").arg(task.filePath)); return;
-        }
-        emitLog(tr("→ %1").arg(task.url));
-        // R-01: stall watchdog for this download. IP/transfer stalls abort after
-        // 15 minutes with no bytes; a 6h absolute ceiling prevents infinite
-        // hangs even on pathological retries.
-        m_lastActivityBytes = -1;
-        m_downloadActivity.start();
-        m_redirectRejectedHost.clear();
-        if (!m_stallTimer) {
-            m_stallTimer = new QTimer(this);
-            m_stallTimer->setInterval(60 * 1000);
-            connect(m_stallTimer, &QTimer::timeout, this, [this] {
-                if (!m_reply || !m_reply->isRunning()) return;
-                const bool stalled = m_lastActivityBytes >= 0
-                    && m_downloadActivity.isValid() && m_downloadActivity.elapsed() > 15 * 60 * 1000;
-                if (stalled) m_reply->abort();
-            });
-        }
-        m_stallTimer->start();
-        QNetworkRequest request(task.url);
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("YumuStudio/2.0"));
-        // SECURITY: reject HTTPS->HTTP downgrades and rely on final URL allowlist.
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                             QNetworkRequest::UserVerifiedRedirectPolicy);
-        m_reply = m_network->get(request);
-        if (m_reply) {
-            connect(m_reply, &QNetworkReply::redirected, this, [this](const QUrl &target) {
-                if (!m_reply) return;
-                const QUrl targetUrl = m_reply->url().resolved(target);
-                if (SecurityPolicy::isAllowedRedirect(m_reply->url(), targetUrl))
-                    m_reply->redirectAllowed();
-                else {
-                    // Record why we refused; abort() alone would surface as a
-                    // generic "Operation canceled" that looks like a timeout.
-                    m_redirectRejectedHost = targetUrl.host();
-                    m_reply->abort();
-                }
-            });
-        }
-        QNetworkReply *reply = m_reply;
-        QFile *file = m_file;
-        const bool verifyDigest = task.digest.startsWith(QStringLiteral("sha256:"), Qt::CaseInsensitive);
-        const QByteArray expectedHash = QByteArray::fromHex(
-            task.digest.mid(7).toLatin1());
         m_currentDownloadLabel = task.label;
         m_currentDownloadTotal = 0;
         m_currentDownloadReceived = 0;
         m_downloadCounted = false;
         m_currentTaskWeight = task.weight;
-        connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 total) {
-            m_currentDownloadReceived = got;
+        m_downloadJob = new DownloadJob(this);
+        connect(m_downloadJob, &DownloadJob::logLine, this,
+                [this](const QString &line) { emitLog(line); });
+        connect(m_downloadJob, &DownloadJob::progress, this,
+                [this](qint64 received, qint64 total) {
+            m_currentDownloadReceived = received;
             if (total > 0) m_currentDownloadTotal = total;
-            m_lastActivityBytes = got;
-            m_downloadActivity.restart();
             updateProgress();
         });
-        connect(reply, &QNetworkReply::readyRead, this, [this, reply, file] {
-            if (!m_busy) { reply->abort(); return; }
-            const QByteArray data = reply->readAll();
-            if (file->write(data) != data.size()) {
-                fail(tr("寫入下載檔案失敗（磁碟空間不足或 IO 錯誤）：%1")
-                         .arg(QDir::toNativeSeparators(file->fileName())));
-                reply->abort();
-            }
-        });
-        connect(reply, &QNetworkReply::finished, this, [this, task, reply, file, expectedHash, verifyDigest] {
-            if (file->isOpen()) { file->write(reply->readAll()); file->close(); }
-            const bool ok = reply->error() == QNetworkReply::NoError;
-            const QString err = reply->errorString();
-            const QUrl finalUrl = reply->url();
-            const qint64 expectedBytes = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
-            reply->deleteLater();
-            file->deleteLater();
-            if (m_reply == reply) m_reply = nullptr;
-            if (m_file == file) m_file = nullptr;
+        connect(m_downloadJob, &DownloadJob::finished, this,
+                [this, task](bool ok, const QString &message) {
+            DownloadJob *job = m_downloadJob;
+            m_downloadJob = nullptr;
+            if (job) job->deleteLater();
             if (!m_busy) return;
-            if (!ok) {
-                // A rejected redirect aborts the reply, which otherwise reports
-                // as a bare "Operation canceled" indistinguishable from a user
-                // cancel or a timeout. Name the real cause instead.
-                if (!m_redirectRejectedHost.isEmpty()) {
-                    fail(tr("下載被中斷：重定向目標 %1 不在允許清單中，已拒絕連線。"
-                            "若此主機屬於官方下載來源，請將其加入 SecurityPolicy 的允許清單。")
-                             .arg(m_redirectRejectedHost));
-                    return;
-                }
-                // The primary get-pip.py URL is commit-addressed, so when the
-                // raw.githubusercontent host is unreachable (throttling, DNS,
-                // outage) the same pinned bytes are available from
-                // bootstrap.pypa.io, which still serves this exact 26.2.1 build.
-                // Re-queue the identical download against the mirror once; the
-                // SHA-256 assertion still runs on whatever arrives, so a
-                // rotated or substituted file fails just as loudly.
-                const bool isPipPrimary =
-                    task.url == QString::fromLatin1(kGetPipUrl);
-                if (isPipPrimary && !m_retriedPipMirror) {
-                    m_retriedPipMirror = true;
-                    emitLog(tr("主要下載來源無法連線（%1），將改用備援來源重試一次。")
-                                .arg(err));
-                    Task retry = task;
-                    retry.url = QString::fromLatin1(kGetPipMirrorUrl);
-                    m_queue.prepend(retry);
-                    runNext();
-                    return;
-                }
-                fail(tr("下載失敗：%1").arg(err));
-                return;
+            if (!m_downloadCounted) {
+                m_doneWeight += m_currentTaskWeight;
+                m_downloadCounted = true;
             }
-            // SECURITY: final URL must be on the application allowlist.
-            if (!SecurityPolicy::isAllowedDownloadUrl(finalUrl)) {
-                QFile::remove(file->fileName());
-                fail(tr("下載最終網址不在允許清單中：%1").arg(finalUrl.host()));
-                return;
-            }
-            if (verifyDigest && !expectedHash.isEmpty()) {
-                if (!SecurityPolicy::verifyFileSha256(file->fileName(), expectedHash.toHex())) {
-                    QFile::remove(file->fileName());
-                    fail(tr("下載檔案校驗失敗（SHA-256 不符），已刪除損毀檔案。請重試安裝。"));
-                    return;
-                }
-                emitLog(tr("SHA-256 校驗通過（%1 MB）。").arg(QFileInfo(file->fileName()).size() / (1024 * 1024)));
-            } else {
-                // D-04/D-08: GitHub 當前多數資產 digest 為空，至少校驗 Content-Length
-                QFile check(file->fileName());
-                if (check.open(QIODevice::ReadOnly)) {
-                    const qint64 actual = check.size();
-                    check.close();
-                    if (actual == 0) {
-                        QFile::remove(file->fileName());
-                        fail(tr("下載檔案為空，請重試。"));
-                        return;
-                    }
-                    if (expectedBytes > 0 && actual != expectedBytes) {
-                        QFile::remove(file->fileName());
-                        fail(tr("下載檔案大小不符（預期 %1，實際 %2），已刪除。請重試。").arg(expectedBytes).arg(actual));
-                        return;
-                    }
-                    if (expectedBytes > 0)
-                        emitLog(tr("大小校驗通過（%1 MB）。").arg(actual / (1024 * 1024)));
-                }
-            }
+            if (!ok) { fail(message); return; }
             m_downloadedArchive = task.filePath;
             emitLog(tr("下載完成：%1").arg(task.filePath));
             if (task.url.endsWith(QLatin1String(".whl"), Qt::CaseInsensitive))
                 m_wheelPathMap[task.url] = task.filePath;
-            if (m_stallTimer) m_stallTimer->stop();
             runNext();
         });
-        m_currentDownloadLabel = task.label;
-        m_currentDownloadReceived = 0;
-        m_currentDownloadTotal = 0;
-        m_currentTaskWeight = task.weight;
+        DownloadJob::Request request;
+        request.destinationPath = task.filePath;
+        request.sources = task.sources;
+        m_downloadJob->start(request);
         emitProgress(0, task.label);
         break;
     }
@@ -1097,9 +932,8 @@ void BackendInstaller::Session::fail(const QString &message)
 {
     emitLog(tr("✗ %1").arg(message));
     m_busy = false;
-    if (m_stallTimer) m_stallTimer->stop();
-    if (m_reply) { m_reply->deleteLater(); m_reply = nullptr; }
-    if (m_file) { m_file->deleteLater(); m_file = nullptr; }
+    if (m_releaseResolver && m_releaseResolver->isRunning()) m_releaseResolver->cancel();
+    if (m_downloadJob) { m_downloadJob->cancel(); m_downloadJob->deleteLater(); m_downloadJob = nullptr; }
     m_process = nullptr;
     const QString key = m_host ? m_host->sessionKey(m_engineId, m_variantId) : QString();
     if (m_host) m_host->onSessionFinished(key, false, message);
@@ -1108,7 +942,6 @@ void BackendInstaller::Session::fail(const QString &message)
 void BackendInstaller::Session::complete(const QJsonObject &manifest)
 {
     Q_UNUSED(manifest);
-    if (m_stallTimer) m_stallTimer->stop();
     emitLog(tr("✓ 安裝完成：%1").arg(BackendInstaller::installLabel(m_engineId, m_variantId)));
     m_busy = false;
     const QString key = m_host ? m_host->sessionKey(m_engineId, m_variantId) : QString();
@@ -1180,11 +1013,6 @@ QString BackendInstaller::installLabel(const QString &engineId, const QString &v
 QString BackendInstaller::sessionKey(const QString &engineId, const QString &variantId) const
 {
     return engineId.toLower() + "/" + variantId.toLower();
-}
-
-BackendInstaller::Session *BackendInstaller::findSession(const QString &engineId, const QString &variantId) const
-{
-    return m_sessions.value(sessionKey(engineId, variantId), nullptr);
 }
 
 bool BackendInstaller::isBusy() const
@@ -1276,7 +1104,10 @@ void BackendInstaller::onSessionFinished(const QString &key, bool ok, const QStr
 void BackendInstaller::cancel()
 {
     // 取消所有進行中的安裝與排隊
-    for (auto *s : m_sessions) if (s) s->cancelSession();
+    // Iterate a snapshot: cancelSession() -> fail() -> onSessionFinished() removes the
+    // session from m_sessions, which would invalidate the iterator mid-loop (UB).
+    const QList<Session *> sessions = m_sessions.values();
+    for (auto *s : sessions) if (s) s->cancelSession();
     // pending python queue: notify cancelled
     for (const auto &p : m_pendingPythonQueue) {
         emit finished(p.engineId, p.variantId, false, tr("使用者已取消安裝。"));

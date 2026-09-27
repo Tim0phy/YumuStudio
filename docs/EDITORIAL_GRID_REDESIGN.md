@@ -105,8 +105,6 @@
 cmake -B build -S . -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0\msvc2022_64"
 cmake --build build --config Release --parallel
 build\Release\YumuStudio.exe         # 需 windeployqt 或 Qt bin in PATH
-# 可選自檢
-build\Release\yumu_selftest.exe tools  # → TOOLS OK (refine/snap, glossary, VTT/TXT, ProRes)
 ```
 
 ## 未來可延伸

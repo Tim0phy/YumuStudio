@@ -217,6 +217,44 @@ def run_funasr(engine, model_dir, audio, language, requested_device, precision, 
     return _funasr_segments(result)
 
 
+# Fun-ASR takes the language as free text, not as an enum lookup: model.py builds
+# the instruction with f"语音转写成{language}：" (FunASRNano.get_prompt), so the value
+# has to read naturally inside that Chinese sentence. The official per-checkpoint
+# lists are 中文/英文/日文 for Fun-ASR-Nano-2512 and, additionally, 粤语/韩文/越南语/…
+# for the 31-language Fun-ASR-MLT-Nano-2512; both cover Cantonese (Nano-2512 as one
+# of its 7 Chinese dialects). Sending "中文" for yue therefore asked the model to
+# transcribe Cantonese *as Mandarin*, discarding the Cantonese hint entirely;
+# "粤语" is the value that actually biases Cantonese decoding.
+FUN_ASR_LANGUAGE_NAMES = {
+    "zh": "中文",
+    "yue": "粤语",
+    "en": "英文",
+    "ja": "日文",
+    "ko": "韩文",
+    "vi": "越南语",
+    "id": "印尼语",
+    "th": "泰语",
+    "ms": "马来语",
+    "fil": "菲律宾语",
+    "ar": "阿拉伯语",
+    "hi": "印地语",
+}
+
+
+def _fun_asr_language_name(language):
+    """Map a Whisper-style language code to Fun-ASR's Chinese language name.
+
+    Unknown codes pass through verbatim (previous behaviour) instead of being
+    silently rewritten to a language the caller never asked for.
+    """
+    code = (language or "auto").strip().lower()
+    if code in {"", "auto"}:
+        # Unchanged default: this checkpoint is Chinese-first, so an unspecified
+        # language keeps meaning Chinese rather than dropping the hint.
+        return "中文"
+    return FUN_ASR_LANGUAGE_NAMES.get(code, language.strip())
+
+
 def _run_fun_asr_nano(model_dir, audio, language, requested_device, glossary_path=None, prompt=None):
     """Run Fun-ASR-Nano-2512 / MLT-Nano with hotwords + ITN."""
     _ensure_cuda_dll_paths()
@@ -231,11 +269,8 @@ def _run_fun_asr_nano(model_dir, audio, language, requested_device, glossary_pat
     hotwords = _load_glossary_terms_limited(glossary_path, 20)
     if hotwords:
         print(f"Fun-ASR-Nano hotwords ({len(hotwords)}): {', '.join(hotwords[:5])}{'...' if len(hotwords)>5 else ''}", file=sys.stderr)
-    lang_map = {"zh": "中文", "yue": "中文", "en": "en", "ja": "日文"}
-    fun_lang = lang_map.get((language or "auto").strip().lower(), "中文" if not language or language == "auto" else language)
-    # Map auto -> 中文 for Nano's language param; Nano also supports en/ja etc.
-    if not language or language == "auto":
-        fun_lang = "中文"
+    fun_lang = _fun_asr_language_name(language)
+    print(f"Fun-ASR-Nano language={fun_lang!r} (requested {language!r})", file=sys.stderr)
     try:
         model = AutoModel(model=str(model_dir), trust_remote_code=True, device=device, vad_model="fsmn-vad", vad_kwargs={"max_single_segment_time": 30000})
     except Exception as exc:

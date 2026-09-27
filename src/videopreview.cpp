@@ -981,15 +981,14 @@ void VideoPreview::paintSafeFrame(QPainter &painter, const QRectF &area) const {
         if (area.width() > 200 && zone.height() > 18) { painter.setPen(QColor(255, 255, 255, 210)); QFont f = painter.font(); f.setPointSizeF(7.5); f.setBold(true); painter.setFont(f); painter.drawText(zone.adjusted(5, 2, -5, -2), Qt::AlignCenter, label); }
     };
     struct BandInfo { QRectF rect; QString label; };
-    QVector<BandInfo> bands; const QRectF safeRect = safeFrameSafeRect(area); QString presetName;
-    if (m_safePreset == int(SafeFrameGeneral)) presetName = tr("general");
-    else if (m_safePreset == int(SafeFrameYouTube)) bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.20, area.width(), area.height()*0.20), tr("YouTube · 標題/控制列")};
-    else if (m_safePreset == int(SafeFrameYouTubeShorts)) { presetName = QStringLiteral("YouTube Shorts"); bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.10), tr("Shorts · 頂部")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.18, area.width(), area.height()*0.18), tr("Shorts · 文案/音樂")}; bands << BandInfo{QRectF(area.right() - area.width()*0.13, area.top(), area.width()*0.13, area.height()), tr("Shorts · 按鈕列")}; }
-    else if (m_safePreset == int(SafeFrameFacebook)) { presetName = QStringLiteral("Facebook"); bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.15, area.width(), area.height()*0.15), tr("Facebook · 文案/按鈕")}; }
-    else if (m_safePreset == int(SafeFrameReels)) { presetName = QStringLiteral("Reels"); bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.11), tr("Reels · 帳號/音訊")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.26, area.width(), area.height()*0.26), tr("Reels · 文案/按鈕")}; bands << BandInfo{QRectF(area.right() - area.width()*0.14, area.top(), area.width()*0.14, area.height()), tr("Reels · 側邊按鈕")}; }
-    else if (m_safePreset == int(SafeFrameTikTok)) { presetName = QStringLiteral("TikTok"); bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.12), tr("TikTok · 帳號/說明")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.18, area.width(), area.height()*0.18), tr("TikTok · 文案/音樂")}; bands << BandInfo{QRectF(area.right() - area.width()*0.14, area.top(), area.width()*0.14, area.height()), tr("TikTok · 按鈕列")}; }
-    else if (m_safePreset == int(SafeFrameIGStory)) { presetName = QStringLiteral("IG Story"); bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.14), tr("限動 · 帳號/時間")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.20, area.width(), area.height()*0.20), tr("限動 · 回覆列")}; }
-    Q_UNUSED(presetName) for (const auto &b : bands) band(b.rect, b.label, QColor(255, 64, 64, 70));
+    QVector<BandInfo> bands; const QRectF safeRect = safeFrameSafeRect(area);
+    if (m_safePreset == int(SafeFrameYouTube)) bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.20, area.width(), area.height()*0.20), tr("YouTube · 標題/控制列")};
+    else if (m_safePreset == int(SafeFrameYouTubeShorts)) { bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.10), tr("Shorts · 頂部")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.18, area.width(), area.height()*0.18), tr("Shorts · 文案/音樂")}; bands << BandInfo{QRectF(area.right() - area.width()*0.13, area.top(), area.width()*0.13, area.height()), tr("Shorts · 按鈕列")}; }
+    else if (m_safePreset == int(SafeFrameFacebook)) { bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.15, area.width(), area.height()*0.15), tr("Facebook · 文案/按鈕")}; }
+    else if (m_safePreset == int(SafeFrameReels)) { bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.11), tr("Reels · 帳號/音訊")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.26, area.width(), area.height()*0.26), tr("Reels · 文案/按鈕")}; bands << BandInfo{QRectF(area.right() - area.width()*0.14, area.top(), area.width()*0.14, area.height()), tr("Reels · 側邊按鈕")}; }
+    else if (m_safePreset == int(SafeFrameTikTok)) { bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.12), tr("TikTok · 帳號/說明")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.18, area.width(), area.height()*0.18), tr("TikTok · 文案/音樂")}; bands << BandInfo{QRectF(area.right() - area.width()*0.14, area.top(), area.width()*0.14, area.height()), tr("TikTok · 按鈕列")}; }
+    else if (m_safePreset == int(SafeFrameIGStory)) { bands << BandInfo{QRectF(area.left(), area.top(), area.width(), area.height()*0.14), tr("限動 · 帳號/時間")}; bands << BandInfo{QRectF(area.left(), area.bottom() - area.height()*0.20, area.width(), area.height()*0.20), tr("限動 · 回覆列")}; }
+    for (const auto &b : bands) band(b.rect, b.label, QColor(255, 64, 64, 70));
     if (m_safePreset == int(SafeFrameGeneral)) { QPen pen(QColor(120, 220, 255, 170), 1, Qt::DashLine); painter.setPen(pen); painter.drawRect(QRectF(area.left() + area.width()*0.05, area.top() + area.height()*0.05, area.width()*0.90, area.height()*0.90)); painter.drawRect(QRectF(area.left() + area.width()*0.10, area.top() + area.height()*0.10, area.width()*0.80, area.height()*0.80)); }
     if (!safeRect.isEmpty()) { QPen greenPen(QColor(92, 255, 120, 220), 1.6, Qt::DashLine); greenPen.setDashPattern({6, 4}); painter.setPen(greenPen); painter.setBrush(QColor(92, 255, 120, 18)); painter.drawRoundedRect(safeRect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6); const QString safeLabel = tr("字幕安全區"); QFont labelFont = painter.font(); labelFont.setPointSizeF(8); labelFont.setBold(true); painter.setFont(labelFont); QFontMetricsF fm(labelFont); const qreal pillW = fm.horizontalAdvance(safeLabel) + 18; const qreal pillH = fm.height() + 6; QRectF pill(safeRect.center().x() - pillW/2, safeRect.top() - pillH/2, pillW, pillH); painter.setPen(Qt::NoPen); painter.setBrush(QColor(92, 255, 120, 235)); painter.drawRoundedRect(pill, pillH/2, pillH/2); painter.setPen(QColor(20, 40, 20)); painter.drawText(pill, Qt::AlignCenter, safeLabel); }
 }
@@ -1125,113 +1124,6 @@ m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_
 }
 
 void VideoPreview::seekTo(qint64 posMs) { applyPosition(posMs); }
-
-#ifdef YUMU_SELFTEST_PROBE
-qint64 VideoPreview::probeDuration() const {
-    return m_player ? m_player->duration() : 0;
-}
-qint64 VideoPreview::probeCurrentPosition() const {
-    return m_player ? m_player->position() : 0;
-}
-QString VideoPreview::probeActiveSubtitleText() const {
-    return subtitleBlockLayout().mainText;
-}
-QString VideoPreview::probeOverlayGeometryDebug() const {
-    const QRect vr = const_cast<VideoPreview*>(this)->fittedVideoRect();
-    QRect ov;
-    QString par;
-    if (m_hardwarePreview && m_topLevelOverlay) {
-        // Top-level window geometry is in screen coords; map to VideoPreview local for comparison
-        QRect global = m_topLevelOverlay->geometry();
-        if (global.isValid() && isVisible()) {
-            ov = QRect(mapFromGlobal(global.topLeft()), global.size());
-        } else {
-            ov = m_topLevelOverlay->geometry();
-        }
-        par = m_topLevelOverlay->isVisible() ? QString("topLevelWindow visible=yes") : QString("topLevelWindow visible=no");
-        if (!m_topLevelOverlay->isVisible()) par += " (hidden)";
-    } else {
-        ov = m_overlay ? m_overlay->geometry() : QRect();
-        par = !m_overlay ? QString("none") : (m_overlay->parent() == m_videoWidget ? QString("videoWidget") : (m_overlay->parent() == this ? QString("VideoPreview") : QString("other")));
-    }
-    const QRect vw = m_videoWidget ? m_videoWidget->geometry() : QRect();
-    return QString("vidRect=%1,%2,%3,%4 overlay=%5,%6,%7,%8[%9] videoWidget=%10,%11,%12,%13 overlayW=%14 overlayH=%15")
-        .arg(vr.x()).arg(vr.y()).arg(vr.width()).arg(vr.height())
-        .arg(ov.x()).arg(ov.y()).arg(ov.width()).arg(ov.height()).arg(par)
-        .arg(vw.x()).arg(vw.y()).arg(vw.width()).arg(vw.height())
-        .arg(vr.width() - ov.width()).arg(vr.height() - ov.height());
-}
-QString VideoPreview::probeRenderHardwareOverlayDebug() const {
-    const QRect video = fittedVideoRect();
-    const BlockLayout &bl = cachedBlockLayout();
-    QPointF offF(-video.left(), -video.top());
-    const QPointF localCentre = bl.mainCentre + offF;
-    // Unified: check against video rect (where paintOverlay draws), not overlay widget
-    const bool inside = video.width() > 0 && video.height() > 0
-        && localCentre.x() >= 0 && localCentre.x() <= video.width()
-        && localCentre.y() >= 0 && localCentre.y() <= video.height();
-    return QString("localMainCentre=%1,%2 inside=%3 boundsValid=%4 text='%5'")
-        .arg(localCentre.x(), 0, 'f', 1).arg(localCentre.y(), 0, 'f', 1)
-        .arg(inside ? "yes" : "NO")
-        .arg(bl.valid ? "yes" : "no")
-        .arg(bl.mainText);
-}
-QString VideoPreview::probeHardwareOverlayPixelDebug() const {
-    if (!m_hardwarePreview) return QString("hw=off");
-    const QRect video = fittedVideoRect();
-    if (video.isEmpty()) return QString("empty");
-    // Unified path: subtitles are composited in VideoPreview::paintEvent via
-    // paintOverlay (HW decode still via QT_FFMPEG_DECODING_HW_DEVICE_TYPES).
-    // Render the same way into an offscreen image and count painted pixels.
-    QImage img(video.size(), QImage::Format_ARGB32_Premultiplied);
-    img.fill(Qt::transparent);
-    QPainter p(&img);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    const BlockLayout &bl = cachedBlockLayout();
-    // paintOverlay expects videoRect at (0,0) and centres translated accordingly
-    BlockLayout local = bl;
-    QPointF offF(-video.x(), -video.y());
-    local.mainCentre += offF;
-    local.transCentre += offF;
-    local.bounds.translate(offF);
-    QRect videoInImg(0, 0, video.width(), video.height());
-    const_cast<VideoPreview*>(this)->paintOverlay(p, videoInImg, local);
-    p.end();
-    int nonTransparent = 0;
-    for (int y = 0; y < img.height(); ++y) {
-        const QRgb *line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
-        for (int x = 0; x < img.width(); ++x) {
-            if (qAlpha(line[x]) > 10) ++nonTransparent;
-        }
-    }
-    const BlockLayout &orig = cachedBlockLayout();
-    return QString("video=%1x%2 pixels=%3 valid=%4 text='%5'")
-        .arg(img.width()).arg(img.height()).arg(nonTransparent)
-        .arg(orig.valid ? "yes" : "no").arg(orig.mainText);
-}
-bool VideoPreview::probeOverlayIsVisible() const {
-    if (m_hardwarePreview) {
-        return m_topLevelOverlay && m_topLevelOverlay->isVisible();
-    }
-    // SW path uses direct paint, overlay stays hidden but subtitle still visible via paintEvent
-    // For probe we consider SW visible if VideoPreview has valid layout
-    return cachedBlockLayout().valid;
-}
-QString VideoPreview::probeOverlayParentDebug() const {
-    if (m_hardwarePreview) {
-        if (!m_topLevelOverlay) return QString("no-topLevelOverlay");
-        // top-level window has no parent widget (nullptr) but host is VideoPreview
-        if (m_topLevelOverlay->isVisible()) return QString("parent=topLevelWindow visible=yes");
-        return QString("parent=topLevelWindow visible=no");
-    }
-    if (!m_overlay) return QString("no-overlay");
-    QObject *par = m_overlay->parent();
-    if (par == m_videoWidget) return QString("parent=videoWidget");
-    if (par == this) return QString("parent=VideoPreview");
-    if (!par) return QString("parent=null");
-    return QString("parent=%1").arg(par->objectName().isEmpty() ? par->metaObject()->className() : par->objectName());
-}
-#endif
 
 void VideoPreview::onPlayPause() {
     if (m_player->playbackState() == QMediaPlayer::PlayingState) m_player->pause();

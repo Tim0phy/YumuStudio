@@ -17,7 +17,8 @@ namespace {
 
 BackendSpec whisperVariant(const QString &variantId, const QString &name, const QString &description,
                            const QString &sizeHint, const QStringList &assetPatterns,
-                           const QString &requirementNote)
+                           const QString &requirementNote,
+                           const QList<BackendAsset> &fallbackAssets = {})
 {
     BackendSpec spec;
     spec.engineId = "whisper.cpp";
@@ -28,6 +29,7 @@ BackendSpec whisperVariant(const QString &variantId, const QString &name, const 
     spec.requirementNote = requirementNote;
     spec.releaseRepo = "ggml-org/whisper.cpp";
     spec.assetPatterns = assetPatterns;
+    spec.fallbackAssets = fallbackAssets;
     spec.executableNames = {"whisper-cli.exe", "main.exe"};
     return spec;
 }
@@ -63,7 +65,15 @@ specs << whisperVariant("cpu",
         QObject::tr("任何電腦都能執行的官方預編譯後端，無需顯示卡。"),
         QObject::tr("約 15 MB"),
         {"^whisper-bin-x64\\.zip$", "^whisper-blas-bin-x64\\.zip$", "^(?!.*cublas).*bin-x64\\.zip$"},
-        QObject::tr("無特別要求。"));
+        QObject::tr("無特別要求。"),
+        {
+            {"whisper-bin-x64.zip",
+             "https://github.com/ggml-org/whisper.cpp/releases/download/b4938/whisper-bin-x64.zip",
+             "c2a4b60edb11f7e11a9191ffb50929535527d4d91c9903dbe3e554583bbbc63d", 8361840},
+            {"whisper-blas-bin-x64.zip",
+             "https://github.com/ggml-org/whisper.cpp/releases/download/b4938/whisper-blas-bin-x64.zip",
+             "78568aa80b361382cb303438a7be3b05669651f2ca8258910394679e049d26ea", 21147582}
+        });
 
     specs << whisperVariant("vulkan",
         QObject::tr("whisper.cpp · Vulkan GPU"),
@@ -79,7 +89,15 @@ specs << whisperVariant("cpu",
         QObject::tr("NVIDIA 專用加速後端，官方預編譯包已內附 cuBLAS 執行庫。"),
         QObject::tr("約 250 MB"),
         {"cublas.*x64.*\\.zip$", "cuda.*x64.*\\.zip$", ".*whisper.*cuda.*\\.zip$"},
-        QObject::tr("需要 NVIDIA 顯示卡，且驅動可執行 CUDA 12 或以上。"));
+        QObject::tr("需要 NVIDIA 顯示卡，且驅動可執行 CUDA 12 或以上。"),
+        {
+            {"whisper-cublas-12.4.0-bin-x64.zip",
+             "https://github.com/ggml-org/whisper.cpp/releases/download/b4938/whisper-cublas-12.4.0-bin-x64.zip",
+             "c1b17166e1e31a91cc8e9c1f910d3785e3ce757bb2958bf9dce13fdb4880005f", 671045732},
+            {"whisper-cublas-11.8.0-bin-x64.zip",
+             "https://github.com/ggml-org/whisper.cpp/releases/download/b4938/whisper-cublas-11.8.0-bin-x64.zip",
+             "2510ae3fe25af5cd7fed55ff71a97a5b1bcc7ea27e88e98d1d53229761a0857d", 269896802}
+        });
 
     specs << pythonVariant("faster-whisper", "cpu",
         QObject::tr("faster-whisper · CPU"),
@@ -158,14 +176,6 @@ QList<BackendSpec> BackendCatalog::forEngine(const QString &engineId)
     for (const BackendSpec &spec : all())
         if (spec.engineId.compare(engineId, Qt::CaseInsensitive) == 0) specs << spec;
     return specs;
-}
-
-QStringList BackendCatalog::engineIds()
-{
-    QStringList ids;
-    for (const BackendSpec &spec : all())
-        if (!ids.contains(spec.engineId)) ids << spec.engineId;
-    return ids;
 }
 
 BackendSpec BackendCatalog::find(const QString &engineId, const QString &variantId, bool *found)
@@ -289,13 +299,6 @@ QStringList BackendCatalog::installedVariants(const QString &engineId)
     for (const BackendSpec &spec : forEngine(engineId))
         if (isInstalled(spec.engineId, spec.variantId)) variants << spec.variantId;
     return variants;
-}
-
-bool BackendCatalog::removeVariant(const QString &engineId, const QString &variantId)
-{
-    const QString dir = variantDir(engineId, variantId);
-    if (!QFileInfo::exists(dir)) return true;
-    return QDir(dir).removeRecursively();
 }
 
 bool BackendCatalog::activateVariant(const QString &engineId, const QString &variantId){

@@ -1,11 +1,13 @@
 #include "localmodelmanager.h"
 #include "archiveutil.h"
+#include "downloadjob.h"
 #include "appconfig.h"
 #include "securitypolicy.h"
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QVersionNumber>
@@ -18,7 +20,6 @@
 #include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QTimer>
-#include <QElapsedTimer>
 
 
 // Matches a Windows drive-letter path prefix (e.g. "C:\\"). Compiled once instead of
@@ -26,7 +27,14 @@
 static const QRegularExpression kDriveLetterRe(QStringLiteral("^[A-Za-z]:"));
 
 static LocalModelFile hf(const QString &repo, const QString &file, const QString &sha256 = QString()) {
-    return {file, QUrl(QString("https://huggingface.co/%1/resolve/main/%2?download=true").arg(repo, file)), sha256};
+    LocalModelFile result;
+    result.relativePath = file;
+    result.url = QUrl(QString("https://huggingface.co/%1/resolve/main/%2?download=true").arg(repo, file));
+    result.sha256 = sha256;
+    // The parameter-free URL follows the same immutable revision path but
+    // avoids download-manager quirks or a stale query-string route.
+    result.mirrors << QUrl(QString("https://huggingface.co/%1/resolve/main/%2").arg(repo, file));
+    return result;
 }
 
 static bool isSafeArchiveMember(const QString &member) {
@@ -40,33 +48,6 @@ LocalModelManager::LocalModelManager(QObject *parent)
     // explicit application-proxy mode makes the behavior robust against Qt
     // defaults changing or the dialog being constructed before the proxy is set.
     m_network->setProxy(QNetworkProxy::applicationProxy());
-    // Stall watchdog: abort a download only when no bytes have arrived for 15
-    // minutes (slow links used to be killed by a fixed 30-minute wall-clock
-    // cap), or after an absolute 6-hour ceiling for the whole model job.
-    m_stallTimer = new QTimer(this);
-    m_stallTimer->setInterval(60 * 1000);
-    connect(m_stallTimer, &QTimer::timeout, this, [this] {
-        if (!m_reply || !m_reply->isRunning()) return;
-        const bool stalled = m_lastActivityBytes >= 0
-            && m_activityTimer.isValid() && m_activityTimer.elapsed() > 15 * 60 * 1000;
-        const bool expired = m_overallTimer.isValid()
-            && m_overallTimer.elapsed() > 6 * 60 * 60 * 1000;
-        if (stalled || expired) {
-            m_userCancelled = false;
-            m_reply->abort();
-        }
-    });
-}
-
-void LocalModelManager::startStallWatchdog() {
-    m_lastActivityBytes = -1;
-    m_activityTimer.start();
-    m_overallTimer.start();
-    m_stallTimer->start();
-}
-
-void LocalModelManager::stopStallWatchdog() {
-    m_stallTimer->stop();
 }
 
 QList<LocalModelSpec> LocalModelManager::catalog() {
@@ -260,13 +241,13 @@ QList<LocalModelSpec> LocalModelManager::catalog() {
 
 QList<LocalEngineSpec> LocalModelManager::engines() {
     QList<LocalEngineSpec> result = {
-        {"whisper.cpp", "whisper.cpp（內置）", "原生 C++ 引擎，支援 GGML 模型與 GPU 加速", "內置", QUrl("https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest"), QUrl("https://github.com/ggml-org/whisper.cpp/releases")},
-        {"faster-whisper", "faster-whisper", "基於 CTranslate2，速度快，支援 NVIDIA CUDA", "未安裝", QUrl("https://api.github.com/repos/SYSTRAN/faster-whisper/releases/latest"), QUrl("https://github.com/SYSTRAN/faster-whisper/releases")},
-        {"FunASR", "FunASR", "中文與多語言本地語音識別引擎（SeACo-Paraformer 熱詞）", "未安裝", QUrl("https://api.github.com/repos/modelscope/FunASR/releases/latest"), QUrl("https://github.com/modelscope/FunASR/releases")},
-        {"Fun-ASR-Nano", "Fun-ASR-Nano", "FunAudioLLM 800M LLM 熱詞定制引擎", "未安裝", QUrl("https://api.github.com/repos/FunAudioLLM/Fun-ASR/releases/latest"), QUrl("https://github.com/FunAudioLLM/Fun-ASR/releases")},
-        {"Qwen3-ASR", "Qwen3-ASR", "多語言本地 ASR 模型，支援資料夾匯入", "未安裝", QUrl("https://api.github.com/repos/QwenLM/Qwen3-ASR/releases/latest"), QUrl("https://github.com/QwenLM/Qwen3-ASR/releases")},
-        {"FireRedASR", "FireRedASR", "中文及英文語音識別模型", "未安裝", QUrl("https://api.github.com/repos/FireRedTeam/FireRedASR/releases/latest"), QUrl("https://github.com/FireRedTeam/FireRedASR/releases")},
-        {"Parakeet", "Parakeet", "NVIDIA 多語言高效能語音識別模型", "未安裝", QUrl("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest"), QUrl("https://github.com/k2-fsa/sherpa-onnx/releases")}
+        {"whisper.cpp", "whisper.cpp（內置）", "原生 C++ 引擎，支援 GGML 模型與 GPU 加速", "內置", QUrl("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30"), QUrl("https://github.com/ggml-org/whisper.cpp/releases")},
+        {"faster-whisper", "faster-whisper", "基於 CTranslate2，速度快，支援 NVIDIA CUDA", "未安裝", QUrl("https://api.github.com/repos/SYSTRAN/faster-whisper/releases?per_page=30"), QUrl("https://github.com/SYSTRAN/faster-whisper/releases")},
+        {"FunASR", "FunASR", "中文與多語言本地語音識別引擎（SeACo-Paraformer 熱詞）", "未安裝", QUrl("https://api.github.com/repos/modelscope/FunASR/releases?per_page=30"), QUrl("https://github.com/modelscope/FunASR/releases")},
+        {"Fun-ASR-Nano", "Fun-ASR-Nano", "FunAudioLLM 800M LLM 熱詞定制引擎", "未安裝", QUrl("https://api.github.com/repos/FunAudioLLM/Fun-ASR/releases?per_page=30"), QUrl("https://github.com/FunAudioLLM/Fun-ASR/releases")},
+        {"Qwen3-ASR", "Qwen3-ASR", "多語言本地 ASR 模型，支援資料夾匯入", "未安裝", QUrl("https://api.github.com/repos/QwenLM/Qwen3-ASR/releases?per_page=30"), QUrl("https://github.com/QwenLM/Qwen3-ASR/releases")},
+        {"FireRedASR", "FireRedASR", "中文及英文語音識別模型", "未安裝", QUrl("https://api.github.com/repos/FireRedTeam/FireRedASR/releases?per_page=30"), QUrl("https://github.com/FireRedTeam/FireRedASR/releases")},
+        {"Parakeet", "Parakeet", "NVIDIA 多語言高效能語音識別模型", "未安裝", QUrl("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=30"), QUrl("https://github.com/k2-fsa/sherpa-onnx/releases")}
     };
     if (AppConfig::instance().system.language == "en") {
         result[0].name = "whisper.cpp (built-in)";
@@ -383,10 +364,9 @@ QStringList LocalModelManager::installed(const QString &engine, const QString &r
     return out;
 }
 void LocalModelManager::download(const LocalModelSpec &spec, const QString &root) {
-    if (m_reply || m_extractProcess) { emit finished(spec.engine, spec.id, false, tr("Another model download is already running.")); return; }
+    if (m_downloadJob || m_extractProcess) { emit finished(spec.engine, spec.id, false, tr("Another model download is already running.")); return; }
     m_current = spec; m_root = root; m_fileIndex = -1; m_doneBytes = 0; m_totalBytes = 0;
     m_userCancelled = false;
-    m_redirectRejectedHost.clear();
     const QString destDir = modelDir(spec.engine, spec.id, root);
     if (!QDir().mkpath(destDir)) {
         emit finished(spec.engine, spec.id, false,
@@ -394,7 +374,6 @@ void LocalModelManager::download(const LocalModelSpec &spec, const QString &root
         return;
     }
     m_installedCache.remove(installedCacheKey(spec.engine, root));
-    startStallWatchdog();
     downloadNext();
 }
 void LocalModelManager::downloadNext() {
@@ -406,9 +385,27 @@ void LocalModelManager::downloadNext() {
             // R-03 slip-guard, run asynchronously: `tar -tf` on a 600 MB+
             // archive can take tens of seconds, and the former synchronous
             // validateArchive waited for up to 60 s directly on the UI thread.
+            // tar is required to list (and later extract) the archive. A QProcess that
+            // fails to start only emits errorOccurred(); finished() never arrives, so
+            // m_extractProcess would stay set and EVERY later model download would be
+            // rejected with "Another model download is already running." Pre-check the
+            // tool and handle the start failure explicitly.
+            if (QStandardPaths::findExecutable("tar").isEmpty()) {
+                finish(false, tr("Cannot verify the model archive: no tar executable was found. "
+                                 "Install Windows tar (bsdtar) and retry."));
+                return;
+            }
             QProcess *lister = new QProcess(this);
             m_extractProcess = lister;
             lister->setProcessChannelMode(QProcess::SeparateChannels);
+            connect(lister, &QProcess::errorOccurred, this,
+                    [this, lister](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart || m_extractProcess != lister) return;
+                m_extractProcess = nullptr;
+                lister->deleteLater();
+                finish(false, tr("Cannot start tar to verify the model archive. "
+                                 "Install Windows tar (bsdtar) and retry."));
+            });
             lister->start("tar", {"-tf", archive});
             connect(lister, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                     this, [this, dir, archive, lister](int exitCode, QProcess::ExitStatus) {
@@ -436,7 +433,6 @@ void LocalModelManager::downloadNext() {
             });
             return;
         }
-        stopStallWatchdog();
         finish(isInstalled(m_current, m_root), isInstalled(m_current, m_root) ? tr("Model ready.") : tr("Download completed but required model files are missing.")); return;
     }
     const auto &modelFile = m_current.files[m_fileIndex];
@@ -452,119 +448,49 @@ void LocalModelManager::downloadNext() {
         finish(false, tr("無法建立模型檔案目錄：%1").arg(QDir::toNativeSeparators(QFileInfo(path).absolutePath())));
         return;
     }
-    // 若已存在完整文件且大小合理，則跳過下載（支持斷點續傳語義的簡化版：避免重複下載）
-    if (QFileInfo::exists(path) && QFileInfo(path).size() > 0) {
-        // 檢查是否已包含於 requiredFiles，若存在則認為已下載，累計進度
-        bool alreadyExists = false;
-        for (const QString &reqFile : m_current.requiredFiles) {
-            if (QDir::fromNativeSeparators(reqFile) == relative) { alreadyExists = true; break; }
-        }
-        if (alreadyExists) {
-            m_doneBytes += QFileInfo(path).size();
-            // 估算總量以保持進度條連續
-            if (m_totalBytes <= m_doneBytes) m_totalBytes = m_doneBytes + 1024;
-            emit progress(m_current.engine, m_current.id, m_doneBytes, qMax<qint64>(m_totalBytes, 1));
-            downloadNext();
-            return;
-        }
+    const auto existingFileValid = [&]() {
+        if (!QFileInfo::exists(path) || QFileInfo(path).size() <= 0) return false;
+        if (modelFile.size >= 0 && QFileInfo(path).size() != modelFile.size) return false;
+        if (!modelFile.sha256.isEmpty()
+            && !SecurityPolicy::verifyFileSha256(path, modelFile.sha256)) return false;
+        return true;
+    };
+    if (existingFileValid()) {
+        m_doneBytes += QFileInfo(path).size();
+        if (m_totalBytes <= m_doneBytes) m_totalBytes = m_doneBytes + 1024;
+        emit progress(m_current.engine, m_current.id, m_doneBytes, qMax<qint64>(m_totalBytes, 1));
+        downloadNext();
+        return;
     }
-    // 清理舊的 .part 殘留，確保 Truncate 後重試不會追加
-    QFile::remove(path + ".part");
-    m_file = new QFile(path + ".part", this);
-    if (!m_file->open(QIODevice::WriteOnly | QIODevice::Truncate)) { m_file->deleteLater(); m_file = nullptr; finish(false, tr("Cannot create model file.")); return; }
-    QNetworkRequest req(modelFile.url);
-    // SECURITY: reject HTTPS->HTTP downgrades and rely on final URL allowlist.
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("YumuStudio/2.0"));
-    m_reply = m_network->get(req);
-    if (m_reply) {
-        connect(m_reply, &QNetworkReply::redirected, this, [this](const QUrl &target) {
-            if (!m_reply) return;
-            const QUrl targetUrl = m_reply->url().resolved(target);
-            if (SecurityPolicy::isAllowedRedirect(m_reply->url(), targetUrl))
-                m_reply->redirectAllowed();
-            else {
-                // Record the refused host so the abort can be reported by cause
-                // instead of a generic "Operation canceled".
-                m_redirectRejectedHost = targetUrl.host();
-                m_reply->abort();
-            }
-        });
-    }
-    // Capture raw pointers: cancel()/fail paths null the members but the
-    // objects stay alive until deleteLater, so late signals stay safe.
-    QNetworkReply *reply = m_reply;
-    QFile *file = m_file;
-    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 total) {
+    if (QFileInfo::exists(path) && !modelFile.sha256.isEmpty()) QFile::remove(path);
+
+    QList<DownloadJob::Source> sources;
+    sources << DownloadJob::Source{modelFile.url, modelFile.sha256, modelFile.size};
+    for (const QUrl &mirror : modelFile.mirrors)
+        if (mirror != modelFile.url)
+            sources << DownloadJob::Source{mirror, modelFile.sha256, modelFile.size};
+
+    m_downloadJob = new DownloadJob(this);
+    connect(m_downloadJob, &DownloadJob::progress, this,
+            [this](qint64 received, qint64 total) {
         if (total > 0 && m_totalBytes < m_doneBytes + total) m_totalBytes = m_doneBytes + total;
-        m_lastActivityBytes = m_doneBytes + got;
-        m_activityTimer.restart();
-        emit progress(m_current.engine, m_current.id, m_doneBytes + got, qMax<qint64>(m_totalBytes, 1));
+        emit progress(m_current.engine, m_current.id, m_doneBytes + received,
+                      qMax<qint64>(m_totalBytes, 1));
     });
-    connect(reply, &QNetworkReply::readyRead, this, [this, reply, file] {
-        const QByteArray data = reply->readAll();
-        if (file->write(data) != data.size()) {
-            m_userCancelled = false;
-            file->close();
-            fail(tr("寫入模型檔案失敗（磁碟空間不足或 IO 錯誤）：%1")
-                     .arg(QDir::toNativeSeparators(file->fileName())));
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, path, reply, file, modelFile] {
-        if (file->isOpen()) { file->write(reply->readAll()); file->close(); }
-        const bool ok = reply->error() == QNetworkReply::NoError;
-        QString err = reply->errorString();
-        const QUrl finalUrl = reply->url();
-        const qint64 expectedBytes = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
-        reply->deleteLater();
-        if (m_reply == reply) m_reply = nullptr;
-        if (m_file == file) m_file = nullptr;
-        file->deleteLater();
-        if (!ok) {
-            QFile::remove(file->fileName());
-            if (!m_userCancelled && !m_redirectRejectedHost.isEmpty()) {
-                finish(false, tr("下載被中斷：重定向目標 %1 不在允許清單中，已拒絕連線。").arg(m_redirectRejectedHost));
-                return;
-            }
-            finish(false, m_userCancelled ? tr("已由使用者取消。") : err);
-            return;
-        }
-        // SECURITY: final URL must be on the application allowlist.
-        if (!SecurityPolicy::isAllowedDownloadUrl(finalUrl)) {
-            QFile::remove(file->fileName());
-            finish(false, tr("下載最終網址不在允許清單中：%1").arg(finalUrl.host()));
-            return;
-        }
-        // SECURITY: verify SHA-256 when a manifest hash is supplied.
-        if (!modelFile.sha256.isEmpty()) {
-            if (!SecurityPolicy::verifyFileSha256(file->fileName(), modelFile.sha256)) {
-                QFile::remove(file->fileName());
-                finish(false, tr("模型檔案 SHA-256 校驗失敗：%1").arg(modelFile.relativePath));
-                return;
-            }
-        }
-        // D-04/D-09: 校驗 Content-Length，避免 ModelScope 重定向後空文件
-        const qint64 actualPartSize = QFileInfo(file->fileName()).size();
-        if (actualPartSize == 0) {
-            QFile::remove(file->fileName());
-            finish(false, tr("下載檔案為空，請檢查重試。"));
-            return;
-        }
-        if (expectedBytes > 0 && actualPartSize != expectedBytes) {
-            QFile::remove(file->fileName());
-            finish(false, tr("下載檔案大小不符（預期 %1，實際 %2）。").arg(expectedBytes).arg(actualPartSize));
-            return;
-        }
-        QFile::remove(path);
-        if (!QFile::rename(file->fileName(), path)) {
-            QFile::remove(file->fileName());
-            fail(tr("無法保存模型檔案：%1").arg(QDir::toNativeSeparators(path)));
-            return;
-        }
+    connect(m_downloadJob, &DownloadJob::finished, this,
+            [this, path](bool ok, const QString &message) {
+        DownloadJob *job = m_downloadJob;
+        m_downloadJob = nullptr;
+        if (job) job->deleteLater();
+        if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
+        if (!ok) { finish(false, message); return; }
         m_doneBytes += QFileInfo(path).size();
         downloadNext();
     });
+    DownloadJob::Request request;
+    request.destinationPath = path;
+    request.sources = sources;
+    m_downloadJob->start(request);
 }
 void LocalModelManager::startArchiveExtraction(const QString &dir, const QString &archive)
 {
@@ -629,15 +555,6 @@ void LocalModelManager::startArchiveExtraction(const QString &dir, const QString
 }
 
 void LocalModelManager::finish(bool ok, const QString &message) {
-    stopStallWatchdog();
-    // 清理殘留的 .part 文件，避免重試時誤判續傳 (D-09)
-    if (!ok) {
-        for (const auto &f : m_current.files) {
-            const QString part = QDir(modelDir(m_current.engine, m_current.id, m_root)).filePath(QDir::fromNativeSeparators(f.relativePath) + ".part");
-            QFile::remove(part);
-        }
-    }
-    // D-10: 確保進度狀態重置，避免下次下載進度條起點錯誤
     if (!ok) {
         m_doneBytes = 0;
         m_totalBytes = 0;
@@ -647,11 +564,6 @@ void LocalModelManager::finish(bool ok, const QString &message) {
     emit finished(m_current.engine, m_current.id, ok, message);
 }
 void LocalModelManager::fail(const QString &message) {
-    stopStallWatchdog();
-    for (const auto &f : m_current.files) {
-        const QString part = QDir(modelDir(m_current.engine, m_current.id, m_root)).filePath(QDir::fromNativeSeparators(f.relativePath) + ".part");
-        QFile::remove(part);
-    }
     m_doneBytes = 0;
     m_totalBytes = 0;
     emit progress(m_current.engine, m_current.id, 0, 1);
@@ -661,7 +573,12 @@ void LocalModelManager::fail(const QString &message) {
 // Cancel must not block: kill() tears the child down asynchronously and the
 // already-connected finished handler settles the download, so the event loop
 // stays responsive (the previous waitForFinished(5000) froze the UI up to 5 s).
-void LocalModelManager::cancel() { m_userCancelled = true; if (m_reply) m_reply->abort(); if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning) m_extractProcess->kill(); }
+void LocalModelManager::cancel() {
+    m_userCancelled = true;
+    if (m_downloadJob && m_downloadJob->isRunning()) m_downloadJob->cancel();
+    if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning)
+        m_extractProcess->kill();
+}
 bool LocalModelManager::remove(const LocalModelSpec &spec, const QString &root) {
     const bool ok = QDir(modelDir(spec.engine, spec.id, root)).removeRecursively();
     m_installedCache.remove(installedCacheKey(spec.engine, root));
@@ -738,12 +655,30 @@ void LocalModelManager::checkEngineUpdates() {
             }
             QJsonParseError parseError;
             const auto document = QJsonDocument::fromJson(reply->readAll(), &parseError);
-            if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+            if (parseError.error != QJsonParseError::NoError || document.isNull()) {
                 finish(false, {}, false, tr("Update service returned invalid JSON."));
                 reply->deleteLater();
                 return;
             }
-            const QString latest = document.object().value("tag_name").toString();
+            // `releaseApi` points at the release LIST endpoint, so the payload is an
+            // array (newest first); the single-release endpoint returns an object.
+            // Drafts are skipped, and a prerelease only wins when nothing newer has
+            // been published — which is what /releases/latest used to report.
+            QString latest;
+            if (document.isArray()) {
+                QString firstTag;
+                for (const QJsonValue &value : document.array()) {
+                    const QJsonObject release = value.toObject();
+                    if (release.value("draft").toBool()) continue;
+                    const QString tag = release.value("tag_name").toString();
+                    if (tag.isEmpty()) continue;
+                    if (firstTag.isEmpty()) firstTag = tag;
+                    if (!release.value("prerelease").toBool()) { latest = tag; break; }
+                }
+                if (latest.isEmpty()) latest = firstTag;
+            } else {
+                latest = document.object().value("tag_name").toString();
+            }
             if (latest.isEmpty()) {
                 finish(false, {}, false, tr("Release version was not found."));
                 reply->deleteLater();

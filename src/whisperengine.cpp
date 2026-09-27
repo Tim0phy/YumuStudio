@@ -17,15 +17,40 @@
 #include <QProcessEnvironment>
 #include <atomic>
 
+namespace {
+
+// Publishes the running child's PID so WhisperEngine::stop()/the destructor can
+// taskkill the whole child tree, and ALWAYS clears it again on scope exit: a stale
+// PID would make a later stop kill whatever process reused that number.
+class ChildProcessIdGuard {
+public:
+    explicit ChildProcessIdGuard(std::atomic<qint64> *slot) : m_slot(slot) {}
+    ~ChildProcessIdGuard() { clear(); }
+
+    void publish(qint64 pid) const {
+        if (m_slot) m_slot->store(pid, std::memory_order_relaxed);
+    }
+    void clear() const {
+        if (m_slot) m_slot->store(0, std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<qint64> *m_slot = nullptr;
+};
+
+} // namespace
+
 static bool extractWav(const QString &videoPath,
                        const QString &wavPath,
                        const QString &ffmpegExe,
-                       QString       &errOut)
+                       QString       &errOut,
+                       std::atomic<qint64> *childProcessId = nullptr)
 {
     if (!SecurityPolicy::isSafeMediaInputPath(videoPath)) {
         errOut = QObject::tr("Invalid or unsafe media input path: %1").arg(videoPath);
         return false;
     }
+    ChildProcessIdGuard childGuard(childProcessId);
     QProcess p;
     p.setProcessChannelMode(QProcess::MergedChannels);
     p.start(ffmpegExe, {"-y","-i",videoPath,
@@ -35,12 +60,15 @@ static bool extractWav(const QString &videoPath,
         errOut = "Could not start FFmpeg: " + p.errorString();
         return false;
     }
+    // Publish the PID so "Stop" can tear down the extraction child too.
+    childGuard.publish(static_cast<qint64>(p.processId()));
     if (!p.waitForFinished(300000)) {
         p.kill();
         p.waitForFinished(5000);
         errOut="FFmpeg timed out while extracting audio.";
         return false;
     }
+    childGuard.clear();
     errOut = QString::fromUtf8(p.readAll());
     if (p.exitCode() != 0) {
         if (errOut.isEmpty()) errOut = "FFmpeg exited with code " + QString::number(p.exitCode());
@@ -104,6 +132,13 @@ public:
     WhisperParams params;
     QString       ffmpegPath;
     std::atomic<qint64> *childProcessId = nullptr;
+    // Owned by WhisperEngine; read here so a user "Stop" is honoured while a child
+    // process is still running instead of waiting for the 120-minute ceiling.
+    std::atomic<bool> *stopRequested = nullptr;
+
+    bool cancelRequested() const {
+        return stopRequested && stopRequested->load(std::memory_order_relaxed);
+    }
 
 signals:
     void progressChanged(int pct, const QString &msg);
@@ -114,6 +149,7 @@ signals:
 public slots:
     void run() {
         params.customPrompt = SecurityPolicy::sanitizePrompt(params.customPrompt);
+        ChildProcessIdGuard childGuard(childProcessId);
         const QFileInfo modelInfo(params.modelPath);
         const bool pythonReady = BackendCatalog::isPythonRuntimeReady();
         // Resolve the whisper.cpp backend at runtime: prefer an installed
@@ -156,7 +192,11 @@ public slots:
 
         emit progressChanged(5, tr("Extracting audio..."));
         QString ffErr;
-        if (!extractWav(videoPath, wavPath, ff, ffErr)) {
+        if (!extractWav(videoPath, wavPath, ff, ffErr, childProcessId)) {
+            if (cancelRequested()) {
+                emit finished(false, tr("已由使用者停止轉寫。"));
+                return;
+            }
             emit finished(false,
                 tr("FFmpeg failed to extract audio.\n\n"
                    "Tip: Set FFmpeg path in Settings → Paths.\n\n") + ffErr.left(400));
@@ -227,17 +267,29 @@ public slots:
                     .arg(runnerExec, runner.errorString()));
                 return;
             }
-            if (childProcessId) childProcessId->store(static_cast<qint64>(runner.processId()), std::memory_order_relaxed);
-            // Long lectures / films on slow machines legitimately exceed half
-            // an hour; cap at two hours instead of killing a healthy job.
-            if (!runner.waitForFinished(120 * 60 * 1000)) {
-                runner.kill();
-                runner.waitForFinished(5000);
-                QFile::remove(wavPath);
-                emit finished(false, tr("%1 runner timed out after 120 minutes.").arg(params.engine));
-                return;
+            childGuard.publish(static_cast<qint64>(runner.processId()));
+            // Poll instead of a single long wait so "Stop" takes effect immediately.
+            // Long lectures / films on slow machines legitimately exceed half an
+            // hour; the two-hour ceiling is unchanged.
+            QElapsedTimer runnerTimer;
+            runnerTimer.start();
+            while (!runner.waitForFinished(800)) {
+                if (cancelRequested()) {
+                    runner.kill();
+                    runner.waitForFinished(5000);
+                    QFile::remove(wavPath);
+                    emit finished(false, tr("已由使用者停止轉寫。"));
+                    return;
+                }
+                if (runnerTimer.elapsed() > 120 * 60 * 1000) {
+                    runner.kill();
+                    runner.waitForFinished(5000);
+                    QFile::remove(wavPath);
+                    emit finished(false, tr("%1 runner timed out after 120 minutes.").arg(params.engine));
+                    return;
+                }
             }
-            if (childProcessId) childProcessId->store(0, std::memory_order_relaxed);
+            childGuard.clear();
             const QString runnerOutput = QString::fromUtf8(runner.readAll());
             if (runner.exitCode() != 0) {
                 QFile::remove(wavPath);
@@ -313,7 +365,15 @@ public slots:
         int fakeP=20;
         QElapsedTimer cliTimer;
         cliTimer.start();
+        childGuard.publish(static_cast<qint64>(proc.processId()));
         while (!proc.waitForFinished(800)) {
+            if (cancelRequested()) {
+                proc.kill();
+                proc.waitForFinished(5000);
+                QFile::remove(wavPath);
+                emit finished(false, tr("已由使用者停止轉寫。"));
+                return;
+            }
             if (cliTimer.elapsed() > 120 * 60 * 1000) {
                 proc.kill();
                 proc.waitForFinished(5000);
@@ -327,6 +387,12 @@ public slots:
         const QString cliOutput = QString::fromUtf8(proc.readAll());
         const int exitCode = proc.exitCode();
         QFile::remove(wavPath);
+        if (cancelRequested()) {
+            // The child was torn down by killChildProcess() between polls; report the
+            // stop instead of a bogus non-zero exit code.
+            emit finished(false, tr("已由使用者停止轉寫。"));
+            return;
+        }
         if (exitCode!=0) {
             emit finished(false,
                 QString("whisper-cli exited %1\n\n%2").arg(exitCode).arg(cliOutput.left(800)));
@@ -417,7 +483,7 @@ void WhisperEngine::killChildProcess() {
 }
 
 void WhisperEngine::stop() {
-    m_stopRequested = true;
+    m_stopRequested.store(true, std::memory_order_relaxed);
     killChildProcess();
 }
 
@@ -435,13 +501,14 @@ WhisperEngine::~WhisperEngine() {
 void WhisperEngine::transcribe(const QString &videoPath, const WhisperParams &params) {
     if (m_busy) return;
     m_busy   = true;
-    m_stopRequested = false;
+    m_stopRequested.store(false, std::memory_order_relaxed);
     m_thread = new QThread(this);
     m_worker = new WhisperWorker();
     m_worker->videoPath  = videoPath;
     m_worker->params     = params;
     m_worker->ffmpegPath = AppConfig::instance().paths.ffmpegPath;
     m_worker->childProcessId = &m_childProcessId;
+    m_worker->stopRequested  = &m_stopRequested;
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started,              m_worker, &WhisperWorker::run);
     connect(m_worker, &WhisperWorker::progressChanged, this,    &WhisperEngine::progressChanged);

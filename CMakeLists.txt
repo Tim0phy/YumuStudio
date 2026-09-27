@@ -39,23 +39,3 @@ target_compile_definitions(YumuStudio PRIVATE
 )
 install(TARGETS YumuStudio RUNTIME DESTINATION bin)
 install(FILES "${CMAKE_SOURCE_DIR}/scripts/local_asr_runner.py" DESTINATION bin/scripts)
-
-# ── Optional developer self-test harness (not built by default) ─────────────
-option(YUMU_BUILD_SELFTEST "Build the sandbox download self-test tool" OFF)
-if(YUMU_BUILD_SELFTEST AND EXISTS "${CMAKE_SOURCE_DIR}/tests/yumu_selftest.cpp")
-    add_executable(yumu_selftest tests/yumu_selftest.cpp
-        src/appconfig.cpp src/backendcatalog.cpp src/backendinstaller.cpp
-        src/localmodelmanager.cpp src/hardwareprobe.cpp
-        src/subtitlerefiner.cpp src/glossary.cpp src/subtitlemodel.cpp src/ffmpegexporter.cpp
-        src/videopreview.cpp src/uitheme.cpp src/stylepreviewwidget.cpp
-        src/subtitlestylecard.cpp src/subtitlecorrectionengine.cpp src/learnedterms.cpp
-        src/appupdatechecker.cpp)
-    target_include_directories(yumu_selftest PRIVATE src)
-    target_link_libraries(yumu_selftest PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets
-        Qt6::Multimedia Qt6::MultimediaWidgets)
-    target_compile_definitions(yumu_selftest PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN YUMU_SELFTEST_PROBE)
-    if(MSVC)
-        target_compile_options(yumu_selftest PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
-    endif()
-endif()

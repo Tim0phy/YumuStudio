@@ -87,7 +87,6 @@ private:
     void onSubtitlePositionEdited();
     void onGlossaryCardChanged();
     void onPromptCardChanged();
-    void syncFileBarActive();
 
     SubtitleModel            *m_model         = nullptr;
     WhisperEngine            *m_whisper       = nullptr;
@@ -130,20 +129,13 @@ private:
     QPushButton    *m_toolCutBtn   = nullptr;
     QProgressBar   *m_progressBar   = nullptr;
     QLabel         *m_statusLabel   = nullptr;
-    QLabel         *m_brandTitle    = nullptr;
-    QLabel         *m_statusText    = nullptr;
     QLabel         *m_languageLabel = nullptr;
     QLabel         *m_safeFrameLabel = nullptr;
     QLabel         *m_previewLabel  = nullptr;
     QLabel         *m_previewCount  = nullptr;
     QLabel         *m_editorCount   = nullptr;
     QLabel         *m_timelineLabel = nullptr;
-    QPushButton    *m_openQuickButton = nullptr;
-    QPushButton    *m_importQuickButton = nullptr;
-    QPushButton    *m_transcribeQuickButton = nullptr;
     QPushButton    *m_stopTranscribeButton = nullptr;
-    QPushButton    *m_translateQuickButton = nullptr;
-    QPushButton    *m_exportQuickButton = nullptr;
     QComboBox      *m_languageCombo = nullptr;
     QComboBox      *m_safeFrameCombo = nullptr;
     QCheckBox      *m_lowResCheck = nullptr;

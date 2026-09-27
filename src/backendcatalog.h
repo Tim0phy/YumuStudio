@@ -7,6 +7,13 @@
 
 class QProcess;
 
+struct BackendAsset {
+    QString name;
+    QString url;
+    QString sha256;
+    qint64 size = -1;
+};
+
 // A backend variant is one installable runtime for one engine, for example
 // "whisper.cpp / cuda". Nothing here is decided at compile time: the app ships
 // with the catalog only, and every variant is fetched or built on demand.
@@ -32,13 +39,15 @@ struct BackendSpec {
     QString pipIndexUrl;
     // Optional expected SHA-256 hex digest for the prebuilt archive/asset.
     QString assetSha256;
+    // Last-known-good assets used when release discovery is unavailable or
+    // upstream changes its asset naming before the resolver can be updated.
+    QList<BackendAsset> fallbackAssets;
 };
 
 class BackendCatalog {
 public:
     static QList<BackendSpec> all();
     static QList<BackendSpec> forEngine(const QString &engineId);
-    static QStringList engineIds();
     static BackendSpec find(const QString &engineId, const QString &variantId, bool *found = nullptr);
     static QString variantLabel(const QString &variantId);
 
@@ -59,7 +68,6 @@ public:
     static bool writeManifest(const QString &engineId, const QString &variantId, const QJsonObject &manifest);
     static bool isInstalled(const QString &engineId, const QString &variantId);
     static QStringList installedVariants(const QString &engineId);
-    static bool removeVariant(const QString &engineId, const QString &variantId);
     static bool activateVariant(const QString &engineId, const QString &variantId);
     static QString installedVersion(const QString &engineId, const QString &variantId);
 

@@ -1,6 +1,5 @@
 #pragma once
 #include <QObject>
-#include <QElapsedTimer>
 #include <QUrl>
 #include <QList>
 #include <QStringList>
@@ -10,6 +9,8 @@ struct LocalModelFile {
     QString relativePath;
     QUrl url;
     QString sha256; // expected SHA-256 hex digest; empty = not verified
+    QList<QUrl> mirrors;
+    qint64 size = -1;
 };
 
 struct LocalModelSpec {
@@ -65,8 +66,7 @@ private:
     void fail(const QString &message);
     void startArchiveExtraction(const QString &dir, const QString &archive);
     class QNetworkAccessManager *m_network = nullptr;
-    class QNetworkReply *m_reply = nullptr;
-    class QFile *m_file = nullptr;
+    class DownloadJob *m_downloadJob = nullptr;
     LocalModelSpec m_current;
     QString m_root;
     int m_fileIndex = -1;
@@ -78,16 +78,5 @@ private:
     // invalidated on download/remove/importFolder/finish/fail.
     QHash<QString, QStringList> m_installedCache;
     QString installedCacheKey(const QString &engine, const QString &root) const;
-    // Download watchdog: aborts when no bytes have arrived for a long period
-    // (slow links used to be killed by a fixed 30-minute wall-clock cap).
-    class QTimer *m_stallTimer = nullptr;
-    QElapsedTimer m_activityTimer;
-    QElapsedTimer m_overallTimer;
-    qint64 m_lastActivityBytes = -1;
     bool m_userCancelled = false;
-    // Host of a redirect we refused (not in the download allowlist), recorded
-    // so the abort can be reported by cause instead of "Operation canceled".
-    QString m_redirectRejectedHost;
-    void startStallWatchdog();
-    void stopStallWatchdog();
 };
