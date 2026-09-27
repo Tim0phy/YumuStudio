@@ -156,7 +156,6 @@ private:
     QElapsedTimer  m_convertGate;
     QElapsedTimer  m_convertCost;
     qint64         m_lastSubtitleKey = -1;
-    QThread       *m_convertThread = nullptr;
     std::atomic<bool> m_convertBusy{false};
     QSlider       *m_slider  = nullptr;
     QPushButton   *m_playBtn = nullptr;

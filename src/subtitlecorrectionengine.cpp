@@ -90,7 +90,13 @@ private:
         QEventLoop loop;
         QTimer timeout;
         timeout.setSingleShot(true);
+        // The owner's teardown requests interruption and then waits a bounded
+        // time; without this watcher the nested loop would keep the thread alive
+        // for the whole 120-second request timeout.
+        QTimer interruptWatch;
+        interruptWatch.setInterval(250);
         bool timedOut = false;
+        bool interrupted = false;
         auto *reply = nam.post(req, body);
         connect(reply, &QNetworkReply::redirected, &loop, [reply](const QUrl &target) {
             if (!reply) return;
@@ -106,9 +112,22 @@ private:
             reply->abort();
             loop.quit();
         });
+        connect(&interruptWatch, &QTimer::timeout, &loop, [&] {
+            if (!QThread::currentThread()->isInterruptionRequested()) return;
+            interrupted = true;
+            reply->abort();
+            loop.quit();
+        });
         timeout.start(120000);
+        interruptWatch.start();
         loop.exec();
+        interruptWatch.stop();
 
+        if (interrupted) {
+            outErr = tr("Cancelled.");
+            reply->deleteLater();
+            return {};
+        }
         if (timedOut) {
             outErr = tr("Network request timed out after 120 seconds.");
             reply->deleteLater();
@@ -306,7 +325,13 @@ SubtitleCorrectionEngine::~SubtitleCorrectionEngine() {
     if (m_thread) {
         m_thread->requestInterruption();
         m_thread->quit();
-        m_thread->wait();
+        // Bounded: the worker's HTTP wait polls for the interruption request, so
+        // a close no longer waits for a whole 120-second request. A worker that
+        // outlives the window is detached rather than freezing exit; the
+        // finished() connections from correct() delete it and its thread.
+        if (!m_thread->wait(3000)) {
+            m_thread->setParent(nullptr);
+        }
         m_thread = nullptr;
         m_worker = nullptr;
     }

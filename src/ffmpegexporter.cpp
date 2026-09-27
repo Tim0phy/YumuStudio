@@ -225,6 +225,14 @@ private:
             if (!p.waitForStarted(8000)) { emit finished(false, tr("無法啟動 FFmpeg：") + p.errorString()); return; }
             QElapsedTimer t; t.start();
             while (!p.waitForFinished(2000)) {
+                // The owner's teardown requests interruption and then waits a
+                // bounded time, so the child is killed here instead of being
+                // orphaned (or freezing the close until the 60-minute cap).
+                if (QThread::currentThread()->isInterruptionRequested()) {
+                    p.kill(); p.waitForFinished(5000);
+                    emit finished(false, tr("匯出已取消。"));
+                    return;
+                }
                 if (t.elapsed() > 60*60*1000) { p.kill(); p.waitForFinished(5000);
                     emit finished(false, tr("FFmpeg 逾時（60 分鐘）。")); return; }
                 emit progressChanged(60, tr("Encoding..."));
@@ -256,10 +264,21 @@ private:
                 emit finished(false, "Could not start FFmpeg: " + p.errorString());
                 return;
             }
-            if (!p.waitForFinished(60 * 60 * 1000)) {
-                p.kill(); p.waitForFinished(5000);
-                emit finished(false, "FFmpeg timed out while copying the video.");
-                return;
+            // Polled rather than one 60-minute wait for the same reason as the
+            // encode loops: cancellation has to reach the child.
+            QElapsedTimer copyTimer; copyTimer.start();
+            while (!p.waitForFinished(2000)) {
+                if (QThread::currentThread()->isInterruptionRequested()) {
+                    p.kill(); p.waitForFinished(5000);
+                    emit finished(false, tr("匯出已取消。"));
+                    return;
+                }
+                if (copyTimer.elapsed() > 60 * 60 * 1000) {
+                    p.kill(); p.waitForFinished(5000);
+                    emit finished(false, "FFmpeg timed out while copying the video.");
+                    return;
+                }
+                p.readAll();
             }
             if (p.exitCode() != 0) {
                 emit finished(false, "FFmpeg failed:\n\n" + QString::fromUtf8(p.readAll()).left(800));
@@ -375,6 +394,11 @@ private:
             encodeTimer.start();
             int pct = 30;
             while (!p.waitForFinished(2000)) {
+                if (QThread::currentThread()->isInterruptionRequested()) {
+                    p.kill(); p.waitForFinished(5000);
+                    lastError = "Export cancelled.";
+                    break;
+                }
                 if (encodeTimer.elapsed() > 60 * 60 * 1000) {
                     p.kill(); p.waitForFinished(5000);
                     lastError = "FFmpeg timed out after 60 minutes.";
@@ -549,7 +573,15 @@ FFmpegExporter::~FFmpegExporter() {
     if (m_thread) {
         m_thread->requestInterruption();
         m_thread->quit();
-        m_thread->wait();
+        // Bounded: the worker polls for the interruption request between
+        // QProcess::waitForFinished() chunks and kills its own ffmpeg child, so it
+        // normally unwinds well inside this window. A worker that cannot (an
+        // unresponsive child) is detached instead of freezing the close for up to
+        // the child's own 60-minute timeout; startExport() already wired the
+        // finished() connections that delete the worker and the thread object.
+        if (!m_thread->wait(3000)) {
+            m_thread->setParent(nullptr);
+        }
         m_thread = nullptr;
         m_worker = nullptr;
     }

@@ -128,15 +128,18 @@ bool vulkanDriversInstalled()
 #endif
 }
 
-} // namespace
+// Memoized answers for the two quick checks. Callers are paint-adjacent
+// (VideoPreview::paintEvent -> hardwareStatusText), the first-run config load
+// and every Settings open, and on a machine where the registry lookup misses the
+// scan falls through to QStandardPaths::findExecutable() — a full PATH walk that
+// measured ~63 ms here — plus a DriverStore enumeration. Hardware does not
+// change while the process runs, so the answer is computed once; refresh(force)
+// and a completed background probe invalidate it.
+QMutex g_quickMutex;
+int g_quickNvidia = -1;   // -1 = not computed yet, 0 = no, 1 = yes
+int g_quickVulkan = -1;
 
-HardwareProbe &HardwareProbe::instance()
-{
-    static HardwareProbe probe;
-    return probe;
-}
-
-bool HardwareProbe::hasNvidiaGpuQuick()
+bool scanNvidiaGpuQuick()
 {
     // H-03: 同時檢查 ProviderName 與 DriverDesc，避免 OEM 字符串差異
     for (const GpuDevice &gpu : enumerateDisplayAdapters())
@@ -160,11 +163,47 @@ bool HardwareProbe::hasNvidiaGpuQuick()
     return false;
 }
 
+} // namespace
+
+HardwareProbe &HardwareProbe::instance()
+{
+    static HardwareProbe probe;
+    return probe;
+}
+
+void HardwareProbe::invalidateQuickCache()
+{
+    QMutexLocker locker(&g_quickMutex);
+    g_quickNvidia = -1;
+    g_quickVulkan = -1;
+}
+
+bool HardwareProbe::hasNvidiaGpuQuick()
+{
+    {
+        QMutexLocker locker(&g_quickMutex);
+        if (g_quickNvidia >= 0) return g_quickNvidia == 1;
+    }
+    // Scan outside the lock: a concurrent caller repeating the scan is harmless
+    // (same hardware, same answer) and cannot deadlock.
+    const bool found = scanNvidiaGpuQuick();
+    QMutexLocker locker(&g_quickMutex);
+    g_quickNvidia = found ? 1 : 0;
+    return found;
+}
+
 bool HardwareProbe::vulkanRuntimeQuick()
 {
+    {
+        QMutexLocker locker(&g_quickMutex);
+        if (g_quickVulkan >= 0) return g_quickVulkan == 1;
+    }
     // Quick check: no child processes here (the vulkaninfo deep probe lives in
     // detectNow() on the background thread so the UI thread never waits).
-    return vulkanRuntimePresent(/*deepProbe=*/false);
+    const bool found = vulkanRuntimePresent(/*deepProbe=*/false);
+    QMutexLocker locker(&g_quickMutex);
+    g_quickVulkan = found ? 1 : 0;
+    return found;
 }
 
 void HardwareProbe::refresh(bool force)
@@ -178,6 +217,9 @@ void HardwareProbe::refresh(bool force)
         emit probeFinished(m_info);
         return;
     }
+    // A forced re-probe means the caller wants current hardware state, so the
+    // memoized quick answers must not be reused.
+    if (force) invalidateQuickCache();
     m_probeState.storeRelease(1);
     m_thread = QThread::create([this] {
         m_pending = detectNow();
@@ -192,6 +234,9 @@ void HardwareProbe::refresh(bool force)
         if (m_thread) m_thread->deleteLater();
         m_thread = nullptr;
         m_probeState.storeRelease(0);
+        // The deep probe re-derived the hardware facts; let the next quick check
+        // rescan once so it agrees with what was just published.
+        invalidateQuickCache();
         if (!cancelled)
             emit probeFinished(m_info);
     });

@@ -405,12 +405,9 @@ VideoPreview::~VideoPreview() {
         m_topLevelOverlay->deleteLater();
         m_topLevelOverlay = nullptr;
     }
-    if (m_convertThread) {
-        m_convertThread->quit();
-        m_convertThread->wait();
-        delete m_convertThread;
-        m_convertThread = nullptr;
-    }
+    // Frame conversion runs on QThreadPool (see the frame handler); the legacy
+    // m_convertThread quit()/wait() teardown was removed with the member — it
+    // could never run and would have blocked the UI thread at close.
     if (window()) window()->removeEventFilter(this);
 }
 

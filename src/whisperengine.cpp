@@ -24,7 +24,7 @@ namespace {
 // PID would make a later stop kill whatever process reused that number.
 class ChildProcessIdGuard {
 public:
-    explicit ChildProcessIdGuard(std::atomic<qint64> *slot) : m_slot(slot) {}
+    explicit ChildProcessIdGuard(std::shared_ptr<std::atomic<qint64>> slot) : m_slot(slot) {}
     ~ChildProcessIdGuard() { clear(); }
 
     void publish(qint64 pid) const {
@@ -35,7 +35,9 @@ public:
     }
 
 private:
-    std::atomic<qint64> *m_slot = nullptr;
+    // Held by shared_ptr, not by raw pointer: this guard lives inside the worker,
+    // which may outlive the engine once a teardown detaches it.
+    std::shared_ptr<std::atomic<qint64>> m_slot;
 };
 
 } // namespace
@@ -44,7 +46,7 @@ static bool extractWav(const QString &videoPath,
                        const QString &wavPath,
                        const QString &ffmpegExe,
                        QString       &errOut,
-                       std::atomic<qint64> *childProcessId = nullptr)
+                       std::shared_ptr<std::atomic<qint64>> childProcessId = nullptr)
 {
     if (!SecurityPolicy::isSafeMediaInputPath(videoPath)) {
         errOut = QObject::tr("Invalid or unsafe media input path: %1").arg(videoPath);
@@ -131,10 +133,13 @@ public:
     QString       videoPath;
     WhisperParams params;
     QString       ffmpegPath;
-    std::atomic<qint64> *childProcessId = nullptr;
+    // Shared with the worker: the worker keeps its own reference, so a teardown
+    // that detaches a still-running worker cannot leave it writing into freed
+    // memory (both atomics outlive this engine).
+    std::shared_ptr<std::atomic<qint64>> childProcessId;
     // Owned by WhisperEngine; read here so a user "Stop" is honoured while a child
     // process is still running instead of waiting for the 120-minute ceiling.
-    std::atomic<bool> *stopRequested = nullptr;
+    std::shared_ptr<std::atomic<bool>> stopRequested;
 
     bool cancelRequested() const {
         return stopRequested && stopRequested->load(std::memory_order_relaxed);
@@ -270,11 +275,13 @@ public slots:
             childGuard.publish(static_cast<qint64>(runner.processId()));
             // Poll instead of a single long wait so "Stop" takes effect immediately.
             // Long lectures / films on slow machines legitimately exceed half an
-            // hour; the two-hour ceiling is unchanged.
+            // hour; the two-hour ceiling is unchanged. Both cancel paths count: the
+            // owner's stop() flag and the interruption request its bounded teardown
+            // sets, so an engine being destroyed stops the child too.
             QElapsedTimer runnerTimer;
             runnerTimer.start();
             while (!runner.waitForFinished(800)) {
-                if (cancelRequested()) {
+                if (cancelRequested() || QThread::currentThread()->isInterruptionRequested()) {
                     runner.kill();
                     runner.waitForFinished(5000);
                     QFile::remove(wavPath);
@@ -367,7 +374,7 @@ public slots:
         cliTimer.start();
         childGuard.publish(static_cast<qint64>(proc.processId()));
         while (!proc.waitForFinished(800)) {
-            if (cancelRequested()) {
+            if (cancelRequested() || QThread::currentThread()->isInterruptionRequested()) {
                 proc.kill();
                 proc.waitForFinished(5000);
                 QFile::remove(wavPath);
@@ -469,9 +476,10 @@ WhisperEngine::WhisperEngine(QObject *parent) : QObject(parent) {}
 
 void WhisperEngine::killChildProcess() {
 #ifdef Q_OS_WIN
-    if (m_childProcessId.load(std::memory_order_relaxed) <= 0) return;
-    const qint64 pid = m_childProcessId.load(std::memory_order_relaxed);
-    m_childProcessId.store(0, std::memory_order_relaxed);
+    if (!m_childProcessId) return;
+    if (m_childProcessId->load(std::memory_order_relaxed) <= 0) return;
+    const qint64 pid = m_childProcessId->load(std::memory_order_relaxed);
+    m_childProcessId->store(0, std::memory_order_relaxed);
     // Fire-and-forget teardown of the whole child tree. taskkill previously
     // blocked on waitForFinished(10000) on the UI thread, so pressing Stop
     // could freeze the interface for up to ten seconds; detaching removes
@@ -483,16 +491,31 @@ void WhisperEngine::killChildProcess() {
 }
 
 void WhisperEngine::stop() {
-    m_stopRequested.store(true, std::memory_order_relaxed);
+    m_stopRequested->store(true, std::memory_order_relaxed);
     killChildProcess();
 }
 
 WhisperEngine::~WhisperEngine() {
+    // Both cancel paths have to be lit for the worker: the flag its polls read,
+    // and the interruption request below. With only one of them set, teardown
+    // would wait out the child's own timeout and always fall into the detach path.
+    m_stopRequested->store(true, std::memory_order_relaxed);
     killChildProcess();
     if (m_thread) {
         m_thread->requestInterruption();
         m_thread->quit();
-        m_thread->wait();
+        // Bounded: the worker sits inside QProcess::waitForFinished() and now
+        // observes the interruption request, so two seconds is normally plenty to
+        // kill its child and unwind. If it is still running (an unresponsive
+        // child), the thread is detached — destroying a live QThread aborts the
+        // process, and blocking shutdown until the child's own timeout is exactly
+        // the freeze this avoids. Its finished() connections then delete the
+        // worker and the thread object.
+        if (!m_thread->wait(2000)) {
+            // The thread deletes itself through the finished() connection wired in
+            // transcribe(); it only has to stop being this object's child.
+            m_thread->setParent(nullptr);
+        }
         m_thread = nullptr;
         m_worker = nullptr;
     }
@@ -501,14 +524,14 @@ WhisperEngine::~WhisperEngine() {
 void WhisperEngine::transcribe(const QString &videoPath, const WhisperParams &params) {
     if (m_busy) return;
     m_busy   = true;
-    m_stopRequested.store(false, std::memory_order_relaxed);
+    m_stopRequested->store(false, std::memory_order_relaxed);
     m_thread = new QThread(this);
     m_worker = new WhisperWorker();
     m_worker->videoPath  = videoPath;
     m_worker->params     = params;
     m_worker->ffmpegPath = AppConfig::instance().paths.ffmpegPath;
-    m_worker->childProcessId = &m_childProcessId;
-    m_worker->stopRequested  = &m_stopRequested;
+    m_worker->childProcessId = m_childProcessId;
+    m_worker->stopRequested  = m_stopRequested;
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started,              m_worker, &WhisperWorker::run);
     connect(m_worker, &WhisperWorker::progressChanged, this,    &WhisperEngine::progressChanged);

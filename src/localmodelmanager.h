@@ -1,5 +1,7 @@
 #pragma once
 #include <QObject>
+#include <QPointer>
+#include <QThread>
 #include <QUrl>
 #include <QList>
 #include <QStringList>
@@ -38,6 +40,10 @@ struct LocalEngineSpec {
     QUrl releaseUrl;
 };
 
+// Defined in the .cpp: runs the file-system halves of the model lifecycle
+// (import copy, extracted-archive publish, remove) off the UI thread.
+class ModelFileWorker;
+
 class LocalModelManager : public QObject {
     Q_OBJECT
 public:
@@ -52,16 +58,26 @@ public:
     QStringList installed(const QString &engine, const QString &root = {});
     void download(const LocalModelSpec &spec, const QString &root = {});
     void cancel();
+    // Blocking counterparts of the async calls below: they copy/delete GB-scale
+    // payloads on the calling thread and must NOT be called from the UI thread.
     bool remove(const LocalModelSpec &spec, const QString &root = {});
     bool importFolder(const LocalModelSpec &spec, const QString &source, const QString &root, QString *error = nullptr);
+    // UI-facing entry points: the file work runs on a worker thread and settles
+    // through importFinished() / removeFinished(). One file job at a time.
+    void importFolderAsync(const LocalModelSpec &spec, const QString &source, const QString &root);
+    void removeAsync(const LocalModelSpec &spec, const QString &root);
+    bool isFileJobBusy() const { return m_fileThread != nullptr; }
     void checkEngineUpdates();
 signals:
     void progress(const QString &engine, const QString &id, qint64 received, qint64 total);
     void finished(const QString &engine, const QString &id, bool ok, const QString &message);
+    void importFinished(const QString &engine, const QString &id, bool ok, const QString &message);
+    void removeFinished(const QString &engine, const QString &id, bool ok, const QString &message);
     void engineUpdateFinished(const QString &engine, bool ok, const QString &installedVersion,
                               const QString &latestVersion, bool updateAvailable, const QString &message);
 private:
     void downloadNext();
+    void startFileJob(ModelFileWorker *worker);
     void finish(bool ok, const QString &message);
     void fail(const QString &message);
     void startArchiveExtraction(const QString &dir, const QString &archive);
@@ -78,5 +94,7 @@ private:
     // invalidated on download/remove/importFolder/finish/fail.
     QHash<QString, QStringList> m_installedCache;
     QString installedCacheKey(const QString &engine, const QString &root) const;
+    // Worker thread of the current import/finalize/remove job; null when idle.
+    QPointer<QThread> m_fileThread;
     bool m_userCancelled = false;
 };

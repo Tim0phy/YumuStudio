@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QThread>
 
 
 // Matches a Windows drive-letter path prefix (e.g. "C:\\"). Compiled once instead of
@@ -40,6 +41,138 @@ static LocalModelFile hf(const QString &repo, const QString &file, const QString
 static bool isSafeArchiveMember(const QString &member) {
     return ArchiveUtil::isSafeMemberName(member);
 }
+
+// ---------------------------------------------------------------------------
+// File-system job: import / publish-extracted / remove
+// ---------------------------------------------------------------------------
+// These operations move GB-scale payloads. Measured on the reference machine: a
+// 600 MB / 401-file import took ~1.5 s in the UI thread (a 3 GB model scales to
+// seconds, and tens of seconds on slower media). The work below is shared by the
+// blocking entry points and by ModelFileWorker, which runs it on its own thread.
+namespace {
+
+bool copyModelFolder(const LocalModelSpec &spec, const QString &source, const QString &root, QString *error)
+{
+    const QDir sourceDir(source);
+    if (!sourceDir.exists()) {
+        if (error) *error = LocalModelManager::tr("Source folder does not exist.");
+        return false;
+    }
+    const QString destination = LocalModelManager::modelDir(spec.engine, spec.id, root);
+    QDir().mkpath(destination);
+    QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        const QString sourceFile = files.next();
+        // R-04: reject symbolic links so import cannot point at system files.
+        if (QFileInfo(sourceFile).isSymLink()) {
+            if (error) *error = LocalModelManager::tr("Imported folder contains a symbolic link, which is not allowed: %1").arg(sourceFile);
+            return false;
+        }
+        const QString relative = sourceDir.relativeFilePath(sourceFile);
+        // SECURITY: block directory traversal via junctions or malicious relative paths.
+        if (SecurityPolicy::hasParentReference(relative) ||
+            !SecurityPolicy::isPathInsideDirectory(sourceFile, source)) {
+            if (error) *error = LocalModelManager::tr("Imported folder contains an unsafe path: %1").arg(relative);
+            return false;
+        }
+        const QString target = QDir(destination).filePath(relative);
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        QFile::remove(target);
+        if (!QFile::copy(sourceFile, target)) {
+            if (error) *error = LocalModelManager::tr("Cannot copy model file: %1").arg(relative);
+            return false;
+        }
+    }
+    return true;
+}
+
+// Copies every member of an extracted staging directory into the model
+// directory. Split out of the extraction handler so the same bytes can be moved
+// on a worker thread; the security checks are unchanged.
+bool publishExtractedFiles(const QString &stagingPath, const QString &destination, QString *error)
+{
+    QDirIterator extracted(stagingPath, QDir::Files, QDirIterator::Subdirectories);
+    while (extracted.hasNext()) {
+        const QString source = extracted.next();
+        if (QFileInfo(source).isSymLink()) {
+            if (error) *error = LocalModelManager::tr("The model archive contains a symbolic link, which is not allowed.");
+            return false;
+        }
+        const QString relative = QDir(stagingPath).relativeFilePath(source);
+        // SECURITY: block traversal out of the staging directory.
+        if (SecurityPolicy::hasParentReference(relative) ||
+            !SecurityPolicy::isPathInsideDirectory(source, stagingPath)) {
+            if (error) *error = LocalModelManager::tr("The extracted archive contains an unsafe path: %1").arg(relative);
+            return false;
+        }
+        const QString target = QDir(destination).filePath(relative);
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        QFile::remove(target);
+        if (!QFile::copy(source, target)) {
+            if (error) *error = LocalModelManager::tr("Could not finalize extracted model file: %1").arg(relative);
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+// One file-system job on the worker thread. The owning manager keeps the thread
+// alive and decides what a completed job means, so this class only reports the
+// outcome of the bytes it moved.
+class ModelFileWorker : public QObject {
+    Q_OBJECT
+public:
+    enum class Kind { Import, Finalize, Remove };
+
+    Kind kind = Kind::Import;
+    LocalModelSpec spec;
+    QString source;        // Import: folder the model is copied from
+    QString root;          // Import / Remove: model root
+    QTemporaryDir *stagingDir = nullptr;   // Finalize: owned; removed when the job ends
+    QString archivePath;   // Finalize: archive deleted once publishing is done
+
+public slots:
+    void run() {
+        bool ok = false;
+        QString error;
+        switch (kind) {
+        case Kind::Import:
+            ok = copyModelFolder(spec, source, root, &error)
+                 && LocalModelManager::isInstalled(spec, root);
+            if (!ok && error.isEmpty())
+                error = tr("Imported folder is missing required model files.");
+            break;
+        case Kind::Finalize: {
+            const QString stagingPath = stagingDir ? stagingDir->path() : QString();
+            const QString destination = LocalModelManager::modelDir(spec.engine, spec.id, root);
+            ok = publishExtractedFiles(stagingPath, destination, &error);
+            // The archive is dropped either way, matching the previous behaviour.
+            QFile::remove(archivePath);
+            // Verifying the required files walks the model directory: also file
+            // work, so it stays on this thread.
+            if (ok) ok = LocalModelManager::isInstalled(spec, root);
+            if (!ok && error.isEmpty())
+                error = tr("Download completed but required model files are missing.");
+            // Owned by this job: dropping it here deletes the staging tree on the
+            // worker thread instead of stalling the UI thread with a second
+            // GB-scale delete.
+            delete stagingDir;
+            stagingDir = nullptr;
+            break;
+        }
+        case Kind::Remove:
+            ok = QDir(LocalModelManager::modelDir(spec.engine, spec.id, root)).removeRecursively();
+            if (!ok) error = tr("Could not delete the model folder.");
+            break;
+        }
+        emit done(ok, error);
+    }
+
+signals:
+    void done(bool ok, const QString &error);
+};
 
 LocalModelManager::LocalModelManager(QObject *parent)
     : QObject(parent), m_network(new QNetworkAccessManager(this)) {
@@ -364,7 +497,9 @@ QStringList LocalModelManager::installed(const QString &engine, const QString &r
     return out;
 }
 void LocalModelManager::download(const LocalModelSpec &spec, const QString &root) {
-    if (m_downloadJob || m_extractProcess) { emit finished(spec.engine, spec.id, false, tr("Another model download is already running.")); return; }
+    // File jobs (import/finalize/remove) touch the same model directory, so a
+    // download must not overlap one.
+    if (m_downloadJob || m_extractProcess || isFileJobBusy()) { emit finished(spec.engine, spec.id, false, tr("Another model download is already running.")); return; }
     m_current = spec; m_root = root; m_fileIndex = -1; m_doneBytes = 0; m_totalBytes = 0;
     m_userCancelled = false;
     const QString destDir = modelDir(spec.engine, spec.id, root);
@@ -502,46 +637,35 @@ void LocalModelManager::startArchiveExtraction(const QString &dir, const QString
     }
     m_extractProcess = new QProcess(this);
     connect(m_extractProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, stagingPtr, dir, archive](int exitCode, QProcess::ExitStatus) {
-        bool extractOk = true;
-        QString extractErr;
+            this, [this, stagingPtr, archive](int exitCode, QProcess::ExitStatus) {
         if (exitCode != 0) {
-            extractOk = false;
-            extractErr = m_userCancelled
+            const QString err = m_userCancelled
                 ? tr("已由使用者取消。")
                 : tr("Could not extract model archive. Install Windows tar or import the extracted folder.");
-        } else {
-            QDirIterator extracted(stagingPtr->path(), QDir::Files, QDirIterator::Subdirectories);
-            while (extracted.hasNext()) {
-                const QString source = extracted.next();
-                if (QFileInfo(source).isSymLink()) {
-                    extractOk = false;
-                    extractErr = tr("The model archive contains a symbolic link, which is not allowed.");
-                    break;
-                }
-                const QString relative = QDir(stagingPtr->path()).relativeFilePath(source);
-                // SECURITY: block traversal out of the staging directory.
-                if (SecurityPolicy::hasParentReference(relative) ||
-                    !SecurityPolicy::isPathInsideDirectory(source, stagingPtr->path())) {
-                    extractOk = false;
-                    extractErr = tr("The extracted archive contains an unsafe path: %1").arg(relative);
-                    break;
-                }
-                const QString target = QDir(dir).filePath(relative);
-                QDir().mkpath(QFileInfo(target).absolutePath());
-                QFile::remove(target);
-                if (!QFile::copy(source, target)) {
-                    extractOk = false;
-                    extractErr = tr("Could not finalize extracted model file: %1").arg(relative);
-                    break;
-                }
-            }
+            m_extractProcess = nullptr;
+            delete stagingPtr;
+            QFile::remove(archive);
+            finish(false, err);
+            return;
         }
-        QFile::remove(archive);
-        delete stagingPtr;
-        m_extractProcess = nullptr;
-        finish(extractOk && isInstalled(m_current, m_root),
-               extractOk ? (isInstalled(m_current, m_root) ? tr("Model ready.") : tr("Download completed but required model files are missing.")) : extractErr);
+        // Publishing the extracted members is a full copy of the archive content
+        // into the model directory — the same GB-scale file work as importFolder —
+        // so it runs on the file worker instead of here on the UI thread (this
+        // used to block for ~1.5 s on a 600 MB archive). m_extractProcess stays
+        // set until the job settles, which keeps the existing
+        // one-download-at-a-time guard intact.
+        auto *worker = new ModelFileWorker;
+        worker->kind = ModelFileWorker::Kind::Finalize;
+        worker->spec = m_current;
+        worker->root = m_root;
+        worker->stagingDir = stagingPtr;
+        worker->archivePath = archive;
+        connect(worker, &ModelFileWorker::done, this, [this](bool ok, const QString &error) {
+            m_extractProcess = nullptr;
+            if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
+            finish(ok, ok ? tr("Model ready.") : error);
+        });
+        startFileJob(worker);
     });
     m_extractProcess->start("tar", {"-xf", archive, "-C", stagingPtr->path(), "--strip-components=1", "--no-same-owner"});
     // Extraction of a 600 MB+ archive is I/O bound; give it a generous
@@ -579,50 +703,77 @@ void LocalModelManager::cancel() {
     if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning)
         m_extractProcess->kill();
 }
+
+// Blocking: deletes a model directory (measured 132 ms for 600 MB on NVMe, far
+// worse on a spinning disk). UI callers must use removeAsync().
 bool LocalModelManager::remove(const LocalModelSpec &spec, const QString &root) {
     const bool ok = QDir(modelDir(spec.engine, spec.id, root)).removeRecursively();
     m_installedCache.remove(installedCacheKey(spec.engine, root));
     return ok;
 }
 
+// Blocking: copies every model file on the calling thread. UI callers must use
+// importFolderAsync().
 bool LocalModelManager::importFolder(const LocalModelSpec &spec, const QString &source, const QString &root, QString *error) {
-    const QDir sourceDir(source);
-    if (!sourceDir.exists()) {
-        if (error) *error = tr("Source folder does not exist.");
-        return false;
-    }
-    const QString destination = modelDir(spec.engine, spec.id, root);
-    QDir().mkpath(destination);
-    QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
-    while (files.hasNext()) {
-        const QString sourceFile = files.next();
-        // R-04: reject symbolic links so import cannot point at system files.
-        if (QFileInfo(sourceFile).isSymLink()) {
-            if (error) *error = tr("Imported folder contains a symbolic link, which is not allowed: %1").arg(sourceFile);
-            return false;
-        }
-        const QString relative = sourceDir.relativeFilePath(sourceFile);
-        // SECURITY: block directory traversal via junctions or malicious relative paths.
-        if (SecurityPolicy::hasParentReference(relative) ||
-            !SecurityPolicy::isPathInsideDirectory(sourceFile, source)) {
-            if (error) *error = tr("Imported folder contains an unsafe path: %1").arg(relative);
-            return false;
-        }
-        const QString target = QDir(destination).filePath(relative);
-        QDir().mkpath(QFileInfo(target).absolutePath());
-        QFile::remove(target);
-        if (!QFile::copy(sourceFile, target)) {
-            if (error) *error = tr("Cannot copy model file: %1").arg(relative);
-            return false;
-        }
-    }
-    if (!isInstalled(spec, root)) {
-        if (error) *error = tr("Imported folder is missing required model files.");
-        m_installedCache.remove(installedCacheKey(spec.engine, root));
-        return false;
-    }
+    const bool ok = copyModelFolder(spec, source, root, error) && isInstalled(spec, root);
+    if (!ok && error && error->isEmpty())
+        *error = tr("Imported folder is missing required model files.");
     m_installedCache.remove(installedCacheKey(spec.engine, root));
-    return true;
+    return ok;
+}
+
+void LocalModelManager::startFileJob(ModelFileWorker *worker)
+{
+    auto *thread = new QThread(this);
+    m_fileThread = thread;
+    worker->moveToThread(thread);
+    connect(thread, &QThread::started, worker, &ModelFileWorker::run);
+    connect(worker, &ModelFileWorker::done, thread, &QThread::quit);
+    // Release the busy state on the job's own completion signal: the thread
+    // object is deleted through deleteLater(), so waiting for that would keep
+    // isFileJobBusy() true for one more event-loop turn after the caller has
+    // already been told the job finished.
+    connect(worker, &ModelFileWorker::done, this, [this] { m_fileThread = nullptr; });
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+}
+
+void LocalModelManager::importFolderAsync(const LocalModelSpec &spec, const QString &source, const QString &root)
+{
+    if (isFileJobBusy() || m_downloadJob) {
+        emit importFinished(spec.engine, spec.id, false, tr("Another model operation is already running."));
+        return;
+    }
+    auto *worker = new ModelFileWorker;
+    worker->kind = ModelFileWorker::Kind::Import;
+    worker->spec = spec;
+    worker->source = source;
+    worker->root = root;
+    connect(worker, &ModelFileWorker::done, this, [this, spec, root](bool ok, const QString &error) {
+        // The cache lives on this thread, so it is invalidated here rather than
+        // in the worker.
+        m_installedCache.remove(installedCacheKey(spec.engine, root));
+        emit importFinished(spec.engine, spec.id, ok, ok ? tr("Model ready.") : error);
+    });
+    startFileJob(worker);
+}
+
+void LocalModelManager::removeAsync(const LocalModelSpec &spec, const QString &root)
+{
+    if (isFileJobBusy() || m_downloadJob || m_extractProcess) {
+        emit removeFinished(spec.engine, spec.id, false, tr("Another model operation is already running."));
+        return;
+    }
+    auto *worker = new ModelFileWorker;
+    worker->kind = ModelFileWorker::Kind::Remove;
+    worker->spec = spec;
+    worker->root = root;
+    connect(worker, &ModelFileWorker::done, this, [this, spec, root](bool ok, const QString &error) {
+        m_installedCache.remove(installedCacheKey(spec.engine, root));
+        emit removeFinished(spec.engine, spec.id, ok, ok ? tr("Model deleted.") : error);
+    });
+    startFileJob(worker);
 }
 
 void LocalModelManager::checkEngineUpdates() {
@@ -692,4 +843,7 @@ void LocalModelManager::checkEngineUpdates() {
         });
     }
 }
+
+
+#include "localmodelmanager.moc"
 
