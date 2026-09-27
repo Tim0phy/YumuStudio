@@ -3,6 +3,7 @@
 #include <QPointer>
 #include <QThread>
 #include <atomic>
+#include <memory>
 #include "subtitlemodel.h"
 
 struct WhisperParams {
@@ -44,7 +45,11 @@ private:
     bool           m_busy   = false;
     QPointer<QThread> m_thread;
     WhisperWorker *m_worker = nullptr;
-    std::atomic<qint64> m_childProcessId{0};
+    // Shared with the worker instead of pointing at a member: a teardown that
+    // detaches a still-running worker must not leave it writing into freed
+    // memory (the atomic outlives this engine).
+    std::shared_ptr<std::atomic<qint64>> m_childProcessId =
+        std::make_shared<std::atomic<qint64>>(0);
     bool m_stopRequested = false;
     void killChildProcess();
 };

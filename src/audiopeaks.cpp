@@ -85,17 +85,24 @@ void AudioPeaks::load(const QString &mediaPath, const QString &ffmpegPath, qint6
     connect(m_proc, &QProcess::readyReadStandardOutput, this, &AudioPeaks::onReadOutput);
     connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &AudioPeaks::onProcessFinished);
-    connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        if (!m_cancelled && m_error.isEmpty())
-            m_error = tr("Cannot start ffmpeg. Check the FFmpeg path in Settings.");
-    });
-
-    m_proc->start(QIODevice::ReadOnly);
-    if (!m_proc->waitForStarted(5000)) {
+    connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (m_cancelled) return;
         if (m_error.isEmpty())
             m_error = tr("Cannot start ffmpeg. Check the FFmpeg path in Settings.");
-        emit failed(m_error);
-    }
+        // A process that never starts emits no finished(), so the failure has to
+        // be reported from here; every other error settles in onProcessFinished.
+        // Reporting it asynchronously is what lets load() return without waiting.
+        if (error == QProcess::FailedToStart) {
+            m_proc->deleteLater();
+            m_proc = nullptr;
+            emit failed(m_error);
+        }
+    });
+
+    // Async start: the previous waitForStarted(5000) blocked the UI thread on
+    // every media switch, and it only ever distinguished "started" from
+    // "could not start" — which errorOccurred() already reports below.
+    m_proc->start(QIODevice::ReadOnly);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,6 +190,8 @@ void AudioPeaks::onReadOutput() {
 
 void AudioPeaks::onProcessFinished(int exitCode, QProcess::ExitStatus status) {
     Q_UNUSED(status)
+    // A FailedToStart already reported the failure and dropped the process.
+    if (!m_proc) return;
     m_proc->deleteLater();
     m_proc = nullptr;
     if (m_cancelled) return;

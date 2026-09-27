@@ -51,9 +51,15 @@ public:
 
     static HardwareInfo detectNow();
     // Instant registry-only checks for decision points that cannot afford a
-    // full probe (nvidia-smi takes a few seconds).
+    // full probe (nvidia-smi takes a few seconds). The answer is computed once
+    // and cached: the callers are paint/paint-adjacent paths and every Settings
+    // open, and on a machine without nvidia-smi on PATH the lookup degenerates
+    // into a full PATH scan. The cache is dropped by refresh(force) and by every
+    // completed background probe.
     static bool hasNvidiaGpuQuick();
     static bool vulkanRuntimeQuick();
+    // Drops the memoized quick-check answers so the next call rescans.
+    static void invalidateQuickCache();
 
 signals:
     void probeFinished(const HardwareInfo &info);

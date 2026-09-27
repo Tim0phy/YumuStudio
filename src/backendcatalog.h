@@ -52,6 +52,9 @@ public:
     static bool isPythonRuntimeReady();
     // True when the interpreter can actually `import pip`. Empty pythonExe
     // falls back to pythonExecutable(). Returns false when no interpreter exists.
+    // BLOCKING: spawns the interpreter and waits up to 11 s, so it must not be
+    // called from the UI thread. The installer probes pip asynchronously through
+    // its ProbePip task instead.
     static bool pythonHasPip(const QString &pythonExe = QString());
 
     // Install state -----------------------------------------------------------

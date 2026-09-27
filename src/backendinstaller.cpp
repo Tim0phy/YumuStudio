@@ -94,7 +94,11 @@ static bool isAllowedInstallerCommand(const QString &command) {
 class BackendInstaller::Session : public QObject {
 public:
     enum class TaskType { ResolveRelease, Download, Extract, RunProcess,
-                          PatchPython, PipInstall, CopyRunner, Finalize };
+                          PatchPython, PipInstall, CopyRunner, Finalize,
+                          // Probes the interpreter for pip as a queue step: the
+                          // check spawns python.exe and must not run while the
+                          // queue is being built on the UI thread.
+                          ProbePip };
     struct Task {
         TaskType type;
         QString label;
@@ -163,6 +167,7 @@ private:
     void beginInstall(const QString &engineId, const QString &variantId);
     void appendPrebuiltTasks(const QJsonObject &release);
     void appendPythonTasks(const QString &engineId, const QString &variantId);
+    void prependPipBootstrapTasks();
     void runNext();
     void startExtraction(const Task &task);
     void fail(const QString &message);
@@ -390,30 +395,17 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
     // verification), and gating on python alone made that state permanent:
     // every retry skipped the download and died later with "No module named pip".
     // Probing pip here lets a retry heal the environment on its own.
-    if (!BackendCatalog::pythonHasPip(pyExe)) {
-        Task getpip;
-        getpip.type = TaskType::Download;
-        getpip.label = tr("下載 pip 引導器");
-        getpip.weight = 1;
-        getpip.url = QString::fromLatin1(kGetPipUrl);
-        getpip.digest = QStringLiteral("sha256:") + QString::fromLatin1(kGetPipSha256);
-        getpip.filePath = QDir(pyRoot).filePath(".download/get-pip.py");
-        getpip.targetDir = pyRoot;
-        m_queue << getpip;
-
-        Task bootstrap;
-        bootstrap.type = TaskType::RunProcess;
-        bootstrap.label = tr("安裝 pip");
-        bootstrap.weight = 3;
-        bootstrap.command = pyRoot + "/python.exe";
-        bootstrap.workingDir = pyRoot;
-        bootstrap.arguments << QDir(pyRoot).filePath(".download/get-pip.py")
-                            << "--no-warn-script-location";
-        m_queue << bootstrap;
-        emitLog(tr("偵測到 pip 尚未安裝，將自動修復。"));
-    } else {
-        emitLog(tr("pip 已就緒，略過安裝。"));
-    }
+    //
+    // The probe is queued as a task rather than run inline: spawning the
+    // interpreter and importing pip measured ~45 ms (bounded by an 8 s wait) and
+    // doing it while the queue is built blocked the UI thread for no reason.
+    // Running it as a step also means it sees the interpreter this run just
+    // extracted, instead of the pre-install state.
+    Task probePip;
+    probePip.type = TaskType::ProbePip;
+    probePip.label = tr("檢查 pip 是否可用");
+    probePip.weight = 0;   // a check, not provisioning work
+    m_queue << probePip;
 
     bool found = false;
     const BackendSpec spec = BackendCatalog::find(engineId, variantId, &found);
@@ -497,6 +489,36 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
     finalize.weight = 1;
     finalize.targetDir = pyRoot;
     m_queue << finalize;
+}
+
+// Queues the get-pip download and its bootstrap run in front of whatever is
+// still pending. Called by the ProbePip step when pip is not importable, so the
+// weights have to be folded back into the totals afterwards.
+void BackendInstaller::Session::prependPipBootstrapTasks()
+{
+    const QString pyRoot = BackendCatalog::pythonRoot();
+
+    Task getpip;
+    getpip.type = TaskType::Download;
+    getpip.label = tr("下載 pip 引導器");
+    getpip.weight = 1;
+    getpip.url = QString::fromLatin1(kGetPipUrl);
+    getpip.digest = QStringLiteral("sha256:") + QString::fromLatin1(kGetPipSha256);
+    getpip.filePath = QDir(pyRoot).filePath(".download/get-pip.py");
+    getpip.targetDir = pyRoot;
+
+    Task bootstrap;
+    bootstrap.type = TaskType::RunProcess;
+    bootstrap.label = tr("安裝 pip");
+    bootstrap.weight = 3;
+    bootstrap.command = pyRoot + "/python.exe";
+    bootstrap.workingDir = pyRoot;
+    bootstrap.arguments << QDir(pyRoot).filePath(".download/get-pip.py")
+                        << "--no-warn-script-location";
+
+    m_queue.prepend(bootstrap);
+    m_queue.prepend(getpip);
+    recomputeTotalWeight();
 }
 
 void BackendInstaller::Session::runNext()
@@ -799,16 +821,16 @@ void BackendInstaller::Session::runNext()
                 fail(tr("無法啟動程序：%1").arg(proc->errorString()));
             }
         });
-        proc->start(task.command, task.arguments);
-        if (!proc->waitForStarted(8000)) {
-            if (m_process == proc) {
-                fail(tr("程序啟動逾時：%1。").arg(task.command));
-            }
-            return;
-        }
-        emitLog(tr("程序已啟動，工作目錄：%1")
-                        .arg(QDir::toNativeSeparators(proc->workingDirectory())));
+        // Handlers are wired BEFORE start(): without a synchronous wait the old
+        // order could miss a child that starts and finishes immediately, and a
+        // start failure now arrives through errorOccurred above instead of a
+        // waitForStarted(8000) that stalled the UI thread.
         connectProcessOutput(proc, 4000);
+        connect(proc, &QProcess::started, this, [this, proc] {
+            if (m_process != proc) return;
+            emitLog(tr("程序已啟動，工作目錄：%1")
+                            .arg(QDir::toNativeSeparators(proc->workingDirectory())));
+        });
         connect(proc, &QProcess::finished, this, [this, task, proc](int code) {
             if (m_process == proc) m_process = nullptr;
             proc->deleteLater();
@@ -821,6 +843,48 @@ void BackendInstaller::Session::runNext()
             }
             runNext();
         });
+        proc->start(task.command, task.arguments);
+        emitProgress(0, task.label);
+        break;
+    }
+    case TaskType::ProbePip: {
+        const QString python = BackendCatalog::pythonExecutable();
+        if (python.isEmpty()) {
+            // Nothing to probe: fall through to the bootstrap so the missing
+            // interpreter is reported by the run step, as before.
+            emitLog(tr("偵測到 pip 尚未安裝，將自動修復。"));
+            prependPipBootstrapTasks();
+            runNext();
+            break;
+        }
+        QProcess *proc = new QProcess(this);
+        m_process = proc;
+        proc->setProcessChannelMode(QProcess::MergedChannels);
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart || m_process != proc) return;
+            m_process = nullptr;
+            proc->deleteLater();
+            emitLog(tr("偵測到 pip 尚未安裝，將自動修復。"));
+            prependPipBootstrapTasks();
+            if (m_busy) runNext();
+        });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, proc](int code, QProcess::ExitStatus) {
+            if (m_process != proc) return;
+            m_process = nullptr;
+            proc->deleteLater();
+            if (!m_busy) return;
+            if (code == 0) {
+                emitLog(tr("pip 已就緒，略過安裝。"));
+            } else {
+                emitLog(tr("偵測到 pip 尚未安裝，將自動修復。"));
+                prependPipBootstrapTasks();
+            }
+            runNext();
+        });
+        // `import pip` is exactly the condition the synchronous
+        // BackendCatalog::pythonHasPip() checked.
+        proc->start(python, {QStringLiteral("-c"), QStringLiteral("import pip")});
         emitProgress(0, task.label);
         break;
     }
@@ -897,16 +961,15 @@ void BackendInstaller::Session::runNext()
         if (hasSherpaWheel) args << "--force-reinstall" << "--no-deps";
         // 對 torch 相關重裝時，pip 會自動處理依賴，保留 --force-reinstall 僅對 sherpa
         args += resolvedArguments;
-        connectProcessOutput(proc, 4000);
-        proc->start(python, args);
-        if (!proc->waitForStarted(8000)) {
-            if (m_process == proc) {
-                fail(tr("無法啟動 pip：%1").arg(proc->errorString()));
-            }
+        // Same order as RunProcess: wire output/completion before start() and let
+        // errorOccurred report a failed start, instead of blocking the UI thread
+        // in waitForStarted(8000).
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart || m_process != proc) return;
+            fail(tr("無法啟動 pip：%1").arg(proc->errorString()));
             proc->deleteLater();
-            if (m_process == proc) m_process = nullptr;
-            return;
-        }
+        });
+        connectProcessOutput(proc, 4000);
         connect(proc, &QProcess::finished, this, [this, task, proc](int code) {
             if (m_process == proc) m_process = nullptr;
             proc->deleteLater();
@@ -919,6 +982,7 @@ void BackendInstaller::Session::runNext()
             }
             runNext();
         });
+        proc->start(python, args);
         emitProgress(0, task.label);
         break;
     }

@@ -103,7 +103,7 @@ public:
     QString       videoPath;
     WhisperParams params;
     QString       ffmpegPath;
-    std::atomic<qint64> *childProcessId = nullptr;
+    std::shared_ptr<std::atomic<qint64>> childProcessId;
 
 signals:
     void progressChanged(int pct, const QString &msg);
@@ -229,13 +229,28 @@ public slots:
             }
             if (childProcessId) childProcessId->store(static_cast<qint64>(runner.processId()), std::memory_order_relaxed);
             // Long lectures / films on slow machines legitimately exceed half
-            // an hour; cap at two hours instead of killing a healthy job.
-            if (!runner.waitForFinished(120 * 60 * 1000)) {
-                runner.kill();
-                runner.waitForFinished(5000);
-                QFile::remove(wavPath);
-                emit finished(false, tr("%1 runner timed out after 120 minutes.").arg(params.engine));
-                return;
+            // an hour; cap at two hours instead of killing a healthy job. Polled
+            // so the owner's bounded teardown (requestInterruption + a short
+            // wait) can stop the child instead of orphaning it.
+            QElapsedTimer runnerTimer;
+            runnerTimer.start();
+            while (!runner.waitForFinished(1000)) {
+                if (QThread::currentThread()->isInterruptionRequested()) {
+                    runner.kill();
+                    runner.waitForFinished(5000);
+                    if (childProcessId) childProcessId->store(0, std::memory_order_relaxed);
+                    QFile::remove(wavPath);
+                    emit finished(false, tr("%1 轉寫已取消。").arg(params.engine));
+                    return;
+                }
+                if (runnerTimer.elapsed() > 120 * 60 * 1000) {
+                    runner.kill();
+                    runner.waitForFinished(5000);
+                    if (childProcessId) childProcessId->store(0, std::memory_order_relaxed);
+                    QFile::remove(wavPath);
+                    emit finished(false, tr("%1 runner timed out after 120 minutes.").arg(params.engine));
+                    return;
+                }
             }
             if (childProcessId) childProcessId->store(0, std::memory_order_relaxed);
             const QString runnerOutput = QString::fromUtf8(runner.readAll());
@@ -314,6 +329,13 @@ public slots:
         QElapsedTimer cliTimer;
         cliTimer.start();
         while (!proc.waitForFinished(800)) {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                proc.kill();
+                proc.waitForFinished(5000);
+                QFile::remove(wavPath);
+                emit finished(false, tr("轉寫已取消。"));
+                return;
+            }
             if (cliTimer.elapsed() > 120 * 60 * 1000) {
                 proc.kill();
                 proc.waitForFinished(5000);
@@ -403,9 +425,10 @@ WhisperEngine::WhisperEngine(QObject *parent) : QObject(parent) {}
 
 void WhisperEngine::killChildProcess() {
 #ifdef Q_OS_WIN
-    if (m_childProcessId.load(std::memory_order_relaxed) <= 0) return;
-    const qint64 pid = m_childProcessId.load(std::memory_order_relaxed);
-    m_childProcessId.store(0, std::memory_order_relaxed);
+    if (!m_childProcessId) return;
+    if (m_childProcessId->load(std::memory_order_relaxed) <= 0) return;
+    const qint64 pid = m_childProcessId->load(std::memory_order_relaxed);
+    m_childProcessId->store(0, std::memory_order_relaxed);
     // Fire-and-forget teardown of the whole child tree. taskkill previously
     // blocked on waitForFinished(10000) on the UI thread, so pressing Stop
     // could freeze the interface for up to ten seconds; detaching removes
@@ -426,7 +449,18 @@ WhisperEngine::~WhisperEngine() {
     if (m_thread) {
         m_thread->requestInterruption();
         m_thread->quit();
-        m_thread->wait();
+        // Bounded: the worker sits inside QProcess::waitForFinished() and now
+        // observes the interruption request, so two seconds is normally plenty to
+        // kill its child and unwind. If it is still running (an unresponsive
+        // child), the thread is detached — destroying a live QThread aborts the
+        // process, and blocking shutdown until the child's own timeout is exactly
+        // the freeze this avoids. Its finished() connections then delete the
+        // worker and the thread object.
+        if (!m_thread->wait(2000)) {
+            // The thread deletes itself through the finished() connection wired in
+            // transcribe(); it only has to stop being this object's child.
+            m_thread->setParent(nullptr);
+        }
         m_thread = nullptr;
         m_worker = nullptr;
     }
@@ -441,7 +475,7 @@ void WhisperEngine::transcribe(const QString &videoPath, const WhisperParams &pa
     m_worker->videoPath  = videoPath;
     m_worker->params     = params;
     m_worker->ffmpegPath = AppConfig::instance().paths.ffmpegPath;
-    m_worker->childProcessId = &m_childProcessId;
+    m_worker->childProcessId = m_childProcessId;
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started,              m_worker, &WhisperWorker::run);
     connect(m_worker, &WhisperWorker::progressChanged, this,    &WhisperEngine::progressChanged);

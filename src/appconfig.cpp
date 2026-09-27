@@ -152,10 +152,12 @@ void AppConfig::load() {
         preview.hardwarePreview = s->value("hardwarePreview").toBool();
     } else {
         // 首次啟動：若快速檢測到 GPU (NVIDIA 或 Vulkan 運行庫) 則自動開啟硬解
-        bool hasGpu = HardwareProbe::hasNvidiaGpuQuick() || HardwareProbe::vulkanRuntimeQuick();
+        const bool hasNvidia = HardwareProbe::hasNvidiaGpuQuick();
+        const bool hasVulkan = HardwareProbe::vulkanRuntimeQuick();
+        const bool hasGpu = hasNvidia || hasVulkan;
         preview.hardwarePreview = hasGpu;
         qDebug("[AppConfig] first run hardwarePreview auto=%d hasNvidia=%d vulkan=%d",
-               hasGpu, HardwareProbe::hasNvidiaGpuQuick(), HardwareProbe::vulkanRuntimeQuick());
+               hasGpu, hasNvidia, hasVulkan);
         s->setValue("hardwarePreview", preview.hardwarePreview);
         s->sync();
     }
