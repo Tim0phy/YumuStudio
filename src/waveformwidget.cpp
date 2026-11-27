@@ -48,12 +48,14 @@ WaveformWidget::WaveformWidget(QWidget *parent) : QWidget(parent) {
 
     m_hoverLabel = new QLabel(this);
     m_hoverLabel->setStyleSheet(
-        QStringLiteral("background: rgba(20, 20, 24, 0.95);"
-                       "color: %1;"
+        QStringLiteral("background: %1;"
+                       "color: %2;"
                        "padding: 4px 8px;"
                        "border-radius: 4px;"
                        "font-size: 11px;"
-                       "font-family: monospace;").arg(UiTheme::hex(UiTheme::accent())));
+                       "font-family: monospace;")
+            .arg(UiTheme::popoverBg().name(QColor::HexArgb),
+                 UiTheme::hex(UiTheme::accent())));
     m_hoverLabel->setAlignment(Qt::AlignCenter);
     m_hoverLabel->hide();
     m_hoverLabel->setFixedHeight(22);

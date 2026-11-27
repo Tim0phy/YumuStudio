@@ -15,7 +15,8 @@ namespace {
         QColor navActiveBg, navActiveBorder, navActiveText;
         QColor text, textSecond, textMuted;
         QColor danger, dangerBg, dangerBgHover, dangerText, dangerBorder;
-        QColor success, successBorder;
+        QColor dangerHover, dangerPressed;
+        QColor success, successBorder, successBg;
         QColor warning;
         QColor wave, wavePlayed, grid;
         QColor menuBg, menuItem, menuItemSelectedBg, menuItemSelectedText;
@@ -38,7 +39,8 @@ namespace {
         t.text       = "#2A2433"; t.textSecond = "#5A5266"; t.textMuted = "#8E86A0";
         t.danger     = "#C0392B"; t.dangerBg = "#FDF0EE"; t.dangerBgHover = "#FCE4E0";
         t.dangerText = "#8B1A1A"; t.dangerBorder = "#F5C6C0";
-        t.success    = "#2E7D32"; t.successBorder = "#C8E6C9";
+        t.dangerHover = "#A93226"; t.dangerPressed = "#922B21";
+        t.success    = "#2E7D32"; t.successBorder = "#C8E6C9"; t.successBg = "#EAF5EC";
         t.warning    = "#E8A838";
         t.wave       = "#7B61B8"; t.wavePlayed = "#7B61B8"; t.grid = "#D9CFE8";
         t.menuBg     = "#F4EFF9"; t.menuItem = "#2A2433";
@@ -62,7 +64,8 @@ namespace {
         t.text       = "#EDE8F7"; t.textSecond = "#B6AACC"; t.textMuted = "#847A9E";
         t.danger     = "#F08A80"; t.dangerBg = "#3A2320"; t.dangerBgHover = "#4A2C28";
         t.dangerText = "#FFCDD2"; t.dangerBorder = "#6B3A36";
-        t.success    = "#81C784"; t.successBorder = "#2E4A30";
+        t.dangerHover = "#E0847C"; t.dangerPressed = "#D06F68";
+        t.success    = "#81C784"; t.successBorder = "#2E4A30"; t.successBg = "#31452F";
         t.warning    = "#FFD54F";
         t.wave       = "#A78BFA"; t.wavePlayed = "#C4B5FD"; t.grid = "#453A63";
         t.menuBg     = "#2C2540"; t.menuItem = "#EDE8F7";
@@ -106,6 +109,9 @@ namespace {
             {"danger", t.danger}, {"dangerBg", t.dangerBg},
             {"dangerBgHover", t.dangerBgHover}, {"dangerText", t.dangerText},
             {"dangerBorder", t.dangerBorder},
+            {"dangerHover", t.dangerHover}, {"dangerPressed", t.dangerPressed},
+            {"success", t.success}, {"successBorder", t.successBorder},
+            {"successBg", t.successBg},
             {"success", t.success}, {"successBorder", t.successBorder},
             {"warning", t.warning},
             {"menuBg", t.menuBg}, {"menuItem", t.menuItem},
@@ -169,8 +175,11 @@ QColor dangerBg()      { return tok().dangerBg; }
 QColor dangerBgHover() { return tok().dangerBgHover; }
 QColor dangerText()    { return tok().dangerText; }
 QColor dangerBorder()  { return tok().dangerBorder; }
+QColor dangerHover()   { return tok().dangerHover; }
+QColor dangerPressed() { return tok().dangerPressed; }
 QColor success()       { return tok().success; }
 QColor successBorder() { return tok().successBorder; }
+QColor successBg()     { return tok().successBg; }
 QColor warning()       { return tok().warning; }
 QColor wave()       { return tok().wave; }
 QColor wavePlayed() { return tok().wavePlayed; }

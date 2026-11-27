@@ -5,12 +5,12 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](../../releases)
 [![Qt](https://img.shields.io/badge/Qt-6.7--6.11-green)](https://www.qt.io)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-yellow.svg)](LICENSE.txt)
-[![Version](https://img.shields.io/badge/version-2.0.0-orange)](CMakeLists.txt)
+[![Version](https://img.shields.io/badge/version-2.0.1-orange)](CMakeLists.txt)
 
-Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成品匯出工具。所有 AI 辨識與翻譯都在外部程序中執行，不綁定特定引擎，也不需要額外安裝 Python。只要進入「設定 → 引擎」安裝需要的後端，就能離線使用，字幕與模型都留在自己的電腦上。
+Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成品匯出工具。所有 AI 辨識與翻譯都在外部程序中執行，轉寫統一使用一個 `transcribe.cpp` 引擎（CPU＋Vulkan），不需要預先安裝 Python。只要進入「設定 → 引擎」安裝一次 runtime，再下載需要的 GGUF 模型，就能離線使用；字幕與模型都留在自己的電腦上。
 
 > [!NOTE]
-> 目前主線版本為 **v2.0.0**；`YumuStudio-main/` 是舊版快照。
+> 目前主線版本為 **v2.0.1**；`YumuStudio-main/` 是舊版快照。
 
 ---
 
@@ -20,13 +20,13 @@ Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成�
 
 ### 方法一：安裝檔（推薦）
 
-下載 `YumuStudio-2.0.0-Setup.exe`（約 46 MB），雙擊執行：
+下載 `YumuStudio-2.0.1-Setup.exe`（約 46 MB），雙擊執行：
 
 1. 跟隨安裝精靈選擇安裝路徑（預設 `C:\Program Files\Yumu Studio`）。
 2. 可選建立桌面捷徑與開始功能表項目。
 3. 安裝完成後從開始功能表或桌面捷徑啟動。
 4. 首次啟動會開啟設定頁引導硬體偵測，之後不會再打擾。
-5. 到「設定 → 引擎」選擇並安裝變體，同一頁下載模型。
+5. 到「設定 → 引擎」安裝一次 `transcribe.cpp` runtime，再到「轉寫」頁以語言篩選並下載需要的 GGUF 模型。
 6. 回到工作區載入影片，按 `Ctrl+G` 開始轉寫。
 
 安裝版會在控制台建立解除安裝項目，日後移除更整齊。
@@ -61,7 +61,7 @@ Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成�
 
 ## ✨ 功能
 
-- ✨ **7 種轉寫引擎，15 個變體**：whisper.cpp、faster-whisper、FunASR、Fun-ASR-Nano、Parakeet、Qwen3-ASR、FireRedASR，支援 CPU / CUDA / Vulkan 加速。首次啟動時自動偵測硬體並建議最佳組合。
+- ✨ **一個轉寫引擎，全部模型**：`transcribe.cpp`（CPU＋Vulkan）統一執行 17 個 Hex GGUF 模型，包括 Parakeet、Whisper、Qwen3-ASR、SenseVoice、Cohere、Nemotron、GigaAM 及 Granite。只需安裝一次 runtime，模型按需下載。
 - ✨ **Pastel 介面**：粉彩雙主題（淺色／深色），配備漢堡選單、檔案工具列與可調式 3:2 工作區。
 - ✨ **預覽與時間軸**：硬體解碼（GPU）或軟體解碼（CPU）雙路徑預覽、真實音波時間軸、1×–64× 縮放、磁吸對齊、場景切點偵測。
 - ✨ **字幕編輯**：SRT / VTT / TXT 匯入匯出、全文時間位移、搜尋取代、智慧分段、AI 校正、復原／重做。
@@ -81,8 +81,8 @@ Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成�
 | OS | Windows 10/11 64-bit | Windows 10/11 64-bit |
 | CPU | x86-64 4 核心 | 8 核心以上 |
 | 記憶體 | 4 GB | 8 GB+ |
-| 顯示卡 | 無（可用 CPU 模式） | NVIDIA（CUDA 12）或支援 Vulkan 1.1+ |
-| 硬碟空間 | 2 GB | 5 GB+（含模型與引擎） |
+| 顯示卡 | 無（可用 CPU 模式） | 支援 Vulkan 1.1+（AMD、Intel、NVIDIA） |
+| 硬碟空間 | 2 GB | 5 GB+（模型另計，全部模型約 13 GB） |
 
 ---
 
@@ -98,15 +98,18 @@ Yumu Studio 是一套在 Windows 上運行的影音轉寫／字幕編輯／成�
 | CMake | 3.20+（VS 2022 已內建） |
 
 > [!IMPORTANT]
-> 無需預先準備 whisper.cpp、CUDA Toolkit 或 Vulkan SDK。轉寫引擎均為預編譯包或 pip 套件，在應用內按需要取得；建置只需 Qt 6 + MSVC。
+> 無需預先準備 whisper.cpp、CUDA Toolkit 或 Vulkan SDK。`transcribe.cpp` runtime 是固定版本的 hash-pinned Python wheel，在應用內按需要安裝；建置只需 Qt 6 + MSVC。
 
 ### 一鍵腳本（推薦）
 
 ```powershell
 cd <專案根目錄>
 powershell -ExecutionPolicy Bypass -File scripts\rebuild_all.ps1
-# 參數：-QtPath "C:\Qt\6.11.0\msvc2022_64"  -Clean  -Launch
+# 參數：-QtPath "C:\Qt\6.11.0\msvc2022_64"  -Clean  -Launch  -NoVersionBump
 ```
+
+> 每次執行建置或打包腳本都會先把 `VERSION` 的 patch 版號 +1，並同步
+> `main.cpp` 使用的 `APP_VERSION`、Windows 檔案版本、Inno Setup 與 README。
 
 ### 手動 CMake
 
@@ -134,10 +137,15 @@ cmake --build build --config Release --parallel
 
 ## 📝 版本紀錄
 
-### v2.0.0（目前主線）
+### v2.0.1
+- 單一 `transcribe.cpp`（CPU＋Vulkan）runtime，統一支援 17 個 Hex GGUF 模型
+- 模型管理移到「轉寫」頁，可按語言篩選並選擇模型
+- 建置與打包時自動遞增 `VERSION`，同步 EXE 檔案版本、Inno Setup 與文件
+
+### v2.0.0
 - 介面改為 Pastel 粉彩雙主題
 - 新增 Setup 安裝檔（`.exe`），同時保留便攜包（`.zip`）
-- 7 引擎 × 15 變體、硬體自動偵測與建議
+- 單一 `transcribe.cpp` runtime，統一支援 17 個 GGUF 模型
 - 新增 Gemini 翻譯／校正後端
 - 字幕編輯器新增搜尋取代、全文時間位移
 - 安全強化：路徑驗證、下載白名單、SHA-256、API Key 加密
@@ -167,12 +175,11 @@ cmake --build build --config Release --parallel
 
 | 組件 | 授權 | 連結 |
 |------|------|------|
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | MIT | https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | MIT | https://github.com/handy-computer/transcribe.cpp/blob/main/LICENSE |
 | [FFmpeg](https://ffmpeg.org/) | LGPL v2.1+ | https://ffmpeg.org/legal.html |
 | [Vulkan SDK](https://vulkan.lunarg.com/) | Apache 2.0 | https://vulkan.lunarg.com/software/license/vulkan-1.4.321.0-windows-license-summary.txt |
-| [faster-whisper / CTranslate2](https://github.com/SYSTRAN/faster-whisper) | MIT | https://github.com/SYSTRAN/faster-whisper |
-| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 | https://github.com/k2-fsa/sherpa-onnx |
-| [FunASR](https://github.com/modelscope/FunASR) | Apache 2.0 | https://github.com/modelscope/FunASR |
+
+> **模型授權**：GGUF 模型不會隨程式附帶，均由使用者按需下載，並各自保留其上游授權；下載來源固定在 Hex 所用的 Hugging Face revision，並以 SHA-256 驗證。
 
 > **FFmpeg LGPL 合規**：本專案動態連結 FFmpeg（`libavcodec` 等）。源碼與二進位檔可從 https://ffmpeg.org 取得。
 

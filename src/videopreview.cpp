@@ -645,43 +645,48 @@ void VideoPreview::setHardwarePreview(bool enabled) {
 }
 
 void VideoPreview::refreshChrome() {
-    // Pastel redesign: deep-purple played / light-lavender unplayed, thin
-    // divider handle. ObjectName QSS in uitheme carries the same look; the
-    // inline sheet here is a fallback so the bar looks right even if the
-    // app stylesheet is reloaded late.
+    // Pastel redesign: played = accent / unplayed = soft border, thin divider
+    // handle. ObjectName QSS in theme.qss carries the same look; the inline
+    // sheet here is a fallback so the bar looks right even if the app
+    // stylesheet is reloaded late. Colours come from the theme tokens so the
+    // bar follows light/dark exactly like every other control.
     m_slider->setStyleSheet(
-        QStringLiteral("QSlider#yumuProgress::groove:horizontal {height:12px; border-radius:6px; background:#C9B8E8;}"
-            "QSlider#yumuProgress::sub-page:horizontal {background:#7B61B8; border-radius:6px;}"
-            "QSlider#yumuProgress::add-page:horizontal {background:#C9B8E8; border-radius:6px;}"
-            "QSlider#yumuProgress::handle:horizontal {width:4px; margin:-6px 0; background:#4A3A7A; border-radius:2px;}"));
+        QStringLiteral("QSlider#yumuProgress::groove:horizontal {height:12px; border-radius:6px; background:%1;}"
+            "QSlider#yumuProgress::sub-page:horizontal {background:%2; border-radius:6px;}"
+            "QSlider#yumuProgress::add-page:horizontal {background:%1; border-radius:6px;}"
+            "QSlider#yumuProgress::handle:horizontal {width:4px; margin:-6px 0; background:%3; border-radius:2px;}")
+            .arg(UiTheme::hex(UiTheme::borderSoft()),
+                 UiTheme::hex(UiTheme::accent()),
+                 UiTheme::hex(UiTheme::accentPressed())));
 
     m_timeLabel->setStyleSheet(
         QStringLiteral("color: %1; font-size: 12px; background: transparent;")
             .arg(UiTheme::hex(UiTheme::textSecond())));
 
-    // Volume strip: deep-purple = current volume, pale lavender = remaining.
+    // Volume strip: accent = current volume, soft border = remaining.
     // NOTE (Qt vertical semantics): for a vertical QSlider the sub-page is
     // the groove segment ABOVE the handle and add-page is BELOW it, i.e. the
     // reverse of the horizontal case. With the handle at the top (100%) the
     // add-page fills almost the whole groove, so the FILLED colour must live
-    // on add-page for "100% = full deep-purple, 0% = full pale" to hold.
-    // Keep this in sync with QSlider#yumuVolume in uitheme.cpp.
+    // on add-page for "100% = full accent, 0% = full pale" to hold.
+    // Keep this in sync with QSlider#yumuVolume in theme.qss.
     const QString volFilled = UiTheme::hex(UiTheme::accent());
     const QString volTrack  = UiTheme::hex(UiTheme::border());
+    const QString volHandle = UiTheme::hex(UiTheme::inputBorder());
     m_volumeSlider->setStyleSheet(
         QStringLiteral("QSlider#yumuVolume::groove:vertical {width:6px; border-radius:3px; background:%1;}"
             "QSlider#yumuVolume::sub-page:vertical {background:%1; border-radius:3px;}"
             "QSlider#yumuVolume::add-page:vertical {background:%2; border-radius:3px;}"
-            "QSlider#yumuVolume::handle:vertical {height:14px; width:14px; margin:0 -4px; background:#FFFFFF; border:1px solid #B9A8D8; border-radius:7px;}")
-            .arg(volTrack, volFilled));
+            "QSlider#yumuVolume::handle:vertical {height:14px; width:14px; margin:0 -4px; background:%3; border:1px solid %4; border-radius:7px;}")
+            .arg(volTrack, volFilled, UiTheme::hex(UiTheme::inputBg()), volHandle));
 
     updateMuteButtonIcon();
     m_playBtn->setStyleSheet(
-        QStringLiteral("QPushButton#playBtn { background: transparent; border: none; color:%1; font-size:15pt; }"
+        QStringLiteral("QPushButton#playBtn { background: transparent; border: none; color:%1; font-size:14pt; }"
                        "QPushButton#playBtn:hover { color:%2; }")
             .arg(UiTheme::hex(UiTheme::text()), UiTheme::hex(UiTheme::accent())));
     m_muteBtn->setStyleSheet(
-        QStringLiteral("QPushButton#muteBtn { background: transparent; border: none; color:%1; font-size:11pt; }"
+        QStringLiteral("QPushButton#muteBtn { background: transparent; border: none; color:%1; font-size:10pt; }"
                        "QPushButton#muteBtn:hover { color:%2; }")
             .arg(UiTheme::hex(UiTheme::text()), UiTheme::hex(UiTheme::accent())));
 

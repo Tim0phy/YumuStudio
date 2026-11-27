@@ -18,10 +18,9 @@
 | FFmpeg | 僅**執行期**需要（見第五節），建構不需要 |
 
 > **重要：不需要預先準備 whisper.cpp、CUDA Toolkit 或模型檔案。**
-> 六個轉寫引擎（whisper.cpp、faster-whisper、FunASR、Qwen3-ASR、FireRedASR、
-> Parakeet）與所有 AI 模型均由程式內建的「設定 → 音訊轉寫引擎」頁面於
-> **執行時自動下載或在本機編譯**。Vulkan SDK 亦只在用戶想讓程式替自己
-> 自動編譯 Vulkan 版 whisper.cpp 時才需要。
+> 單一 `transcribe.cpp`（CPU＋Vulkan）runtime 與所有 GGUF 模型均由程式內建的
+> 「設定 → 引擎」頁面於**執行時按需下載**。runtime 是固定版本、SHA-256 驗證的
+> Python wheel；Vulkan SDK 只用於開發，不是建置或執行前置需求。
 
 ### 安裝 Qt 的注意事項
 
@@ -66,7 +65,12 @@ powershell -ExecutionPolicy Bypass -File scripts\rebuild_all.ps1
 | `-QtPath "C:\Qt\6.11.0\msvc2022_64"` | 手動指定 Qt 路徑 |
 | `-Clean` | 先刪除 build 目錄完整重建 |
 | `-Launch` | 構建成功後立即啟動 |
-| `-BuildinWhisper` | （進階）另外編譯 whisper.cpp 並靜態連結進主程式；啟用 Vulkan 時需要 Vulkan SDK |
+| `-NoVersionBump` | 沿用目前 `VERSION`，不自動把 patch 版號 +1 |
+
+> 每次正式建置都會先執行 `scripts/bump_version.ps1`，把根目錄 `VERSION`
+> 的 patch 版號加一，並同步 Inno Setup、README 及打包文件。CMake 直接讀取
+> `VERSION` 作為專案版本與 `APP_VERSION`，不再有第二份版本來源。
+
 
 ### 方法 B：手動 CMake
 
@@ -96,7 +100,6 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `-DCMAKE_PREFIX_PATH=...` | （必填） | Qt 6 MSVC 安裝路徑 |
-| `-DYUMU_ENABLE_VULKAN=OFF` | ON | 僅在使用內置 whisper.cpp 靜態連結時有意義，一般建置不用理會 |
 
 ---
 
@@ -125,11 +128,11 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 
 1. 啟動後程式只會在**第一次**自動開啟設定頁，引導進行硬體偵測；
    之後每次啟動不會再打斷操作。
-2. 到「音訊轉寫引擎」頁面選擇引擎及 CPU / CUDA / Vulkan 變體並按下「安裝」：
-   - whisper.cpp 有官方預編譯包時直接下載解壓；
-   - 官方沒有 Vulkan 預編譯包時，若偵測到 CMake + MSVC + Vulkan SDK 會自動本機編譯；
-   - Python 引擎會自動部署一份私有 Python 3.12 環境，不影響系統 Python。
-3. 在同一頁面下載所需模型。
+2. 到「引擎」頁面安裝唯一一個 `transcribe.cpp · CPU + Vulkan` runtime：
+   - runtime 會自動部署私有 Python 3.12 環境，不影響系統 Python；
+   - 兩個 wheel 都先驗證 SHA-256，再以 `--no-deps` 安裝；
+   - 安裝完成前會實際 import 並確認至少有一個 CPU/Vulkan backend。
+3. 到「轉寫」頁選擇語言，從篩選後的模型卡下載所需的 GGUF 模型（模型不包含在 runtime 內）。
 4. 選好影片即可按「轉寫」（Ctrl+G）。
 
 ---
@@ -142,5 +145,5 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 | 找不到 `Qt6Multimedia` | Qt 安裝時未包含 Multimedia 元件，用 Qt Maintenance Tool 補裝 |
 | 連結錯誤 LNK1168 / 無法覆寫 YumuStudio.exe | 先關閉正在執行的 YumuStudio.exe 再重建 |
 | 建置成功但啟動即閃退 | 以 windeployqt 部署 DLL（見第四節），不要只複製 exe |
-| 轉寫時提示找不到 whisper.cpp 後端 | 到「設定 → 音訊轉寫引擎」安裝後端，或在進階設定手動指定 whisper-cli.exe |
+| 轉寫時提示找不到 transcribe.cpp runtime | 到「設定 → 引擎」安裝 runtime，或檢查引擎目錄中的 manifest 與私有 Python |
 

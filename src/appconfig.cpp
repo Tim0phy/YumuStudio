@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QNetworkProxy>
+#include <QThread>
 #include "hardwareprobe.h"
 
 #ifdef Q_OS_WIN
@@ -125,16 +126,24 @@ void AppConfig::load() {
 
     s->beginGroup("Whisper");
     whisper.modelPath = paths.modelPath;
-    whisper.engine    = s->value("engine", "whisper.cpp").toString();
+    // There is one runtime now. Old engine names are migrated on load so a
+    // previous whisper.cpp/faster-whisper/sherpa/FunASR install cannot select
+    // a no-longer-present execution path.
+    whisper.engine    = QStringLiteral("transcribe.cpp");
     whisper.modelId   = s->value("modelId", "").toString();
     whisper.cliPath   = paths.whisperCliPath;
     whisper.runnerPath = paths.runnerPath;
     whisper.language  = s->value("language",  "auto").toString();
     whisper.computeDevice = s->value("computeDevice", "auto").toString();
+    if (whisper.computeDevice.compare("cuda", Qt::CaseInsensitive) == 0)
+        whisper.computeDevice = QStringLiteral("auto");
     whisper.precision = s->value("precision", "auto").toString();
-    whisper.threads   = s->value("threads",   4).toInt();
+    // Leave two cores for the UI/decoder hand-off; never exceed what the machine has.
+    whisper.threads   = s->value("threads",
+                                 qBound(2, QThread::idealThreadCount() - 2, 16)).toInt();
     whisper.translate = s->value("translate", false).toBool();
     whisper.useGlossary = s->value("useGlossary", true).toBool();
+    whisper.autoRefine = s->value("autoRefine", false).toBool();
     whisper.customPrompt = s->value("customPrompt", "").toString();
     s->endGroup();
 
@@ -249,6 +258,7 @@ void AppConfig::save() {
     s->setValue("threads",   whisper.threads);
     s->setValue("translate", whisper.translate);
     s->setValue("useGlossary", whisper.useGlossary);
+    s->setValue("autoRefine", whisper.autoRefine);
     s->setValue("customPrompt", whisper.customPrompt);
     s->endGroup();
 

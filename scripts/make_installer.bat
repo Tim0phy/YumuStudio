@@ -25,11 +25,11 @@ if not defined ISCC (
     exit /b 1
 )
 
-if not exist "%PROJECT_DIR%\YumuStudio_Portable\YumuStudio.exe" (
-    echo [INFO] Portable package not found. Building it now...
-    call "%SCRIPT_DIR%make_portable.bat"
-    if errorlevel 1 exit /b 1
-)
+rem Rebuild with the next version and refresh the portable package so the EXE,
+rem portable README and installer always carry the same version.
+echo [INFO] Refreshing portable package...
+call "%SCRIPT_DIR%make_portable.bat"
+if errorlevel 1 exit /b 1
 
 if not exist "%PROJECT_DIR%\Releases" mkdir "%PROJECT_DIR%\Releases"
 

@@ -255,10 +255,13 @@ void SimpleExportDialog::buildUI() {
         auto *btn = new QPushButton(tr("Export MOV (transparent)"), card);
         btn->setCursor(Qt::PointingHandCursor);
         btn->setStyleSheet(QStringLiteral(
-            "QPushButton{background:rgba(52,199,119,0.14); color:%1; border:1px solid %2;"
+            "QPushButton{background:%1; color:%2; border:1px solid %3;"
             "border-radius:7px; padding:7px 16px; font-weight:600; min-height:28px;}"
-            "QPushButton:hover{background:rgba(52,199,119,0.24);}")
-            .arg(UiTheme::hex(UiTheme::success()), UiTheme::hex(UiTheme::successBorder())));
+            "QPushButton:hover{background:%4;}")
+            .arg(UiTheme::hex(UiTheme::successBg()),
+                 UiTheme::hex(UiTheme::success()),
+                 UiTheme::hex(UiTheme::successBorder()),
+                 UiTheme::hex(UiTheme::successBg())));
         actRow->addWidget(btn);
         lay->addLayout(actRow);
         connect(btn, &QPushButton::clicked, this, &SimpleExportDialog::onExportTransparent);

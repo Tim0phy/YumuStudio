@@ -1,6 +1,4 @@
-faster-whisper>=1.1.0
-funasr>=1.2.6
-sherpa-onnx>=1.13.0
-nvidia-cufft-cu12
-torch==2.11.0
-torchaudio==2.11.0
+# Manual recovery only. The app installs both wheels from the hash-pinned
+# catalog in src/backendcatalog.cpp.
+transcribe-cpp==0.4.2 --hash=sha256:dbbdef5febf1f786730ef1bb038f732cd2264b544aa1177ff335ef061741bb2e
+transcribe-cpp-native==0.4.2 --hash=sha256:64bc2f383b27fdd3a31e84232df4ecfe063bfd08879a17f13136b7a27c1903d2

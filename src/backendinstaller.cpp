@@ -2,8 +2,6 @@
 #include "archiveutil.h"
 #include "backendcatalog.h"
 #include "downloadjob.h"
-#include "hardwareprobe.h"
-#include "releaseresolver.h"
 #include "securitypolicy.h"
 
 #include <QCoreApplication>
@@ -84,7 +82,7 @@ static bool isAllowedInstallerCommand(const QString &command) {
 
 class BackendInstaller::Session : public QObject {
 public:
-    enum class TaskType { ResolveRelease, Download, Extract, RunProcess,
+    enum class TaskType { Download, Extract, RunProcess,
                           PatchPython, PipInstall, CopyRunner, Finalize,
                           // Probes the interpreter for pip as a queue step: the
                           // check spawns python.exe and must not run while the
@@ -99,11 +97,9 @@ public:
         QString filePath;
         QString targetDir;
         bool isTar = false;
-        QJsonObject releaseJson;
         QString command;
         QStringList arguments;
         QString workingDir;
-        QString indexUrl;
         bool expectZeroExit = true;
         int retryCount = 0;
         int maxRetries = 0;
@@ -112,42 +108,11 @@ public:
     Session(BackendInstaller *host, const QString &engineId, const QString &variantId)
         : QObject(host), m_host(host), m_engineId(engineId), m_variantId(variantId)
     {
-        m_releaseResolver = new ReleaseResolver(this);
-        connect(m_releaseResolver, &ReleaseResolver::logLine, this,
-                [this](const QString &line) { emitLog(line); });
-        connect(m_releaseResolver, &ReleaseResolver::finished, this,
-                [this](bool ok, const QString &tag, const ReleaseResolver::Asset &asset,
-                       const QString &message) {
-            if (!m_busy) return;
-            if (m_currentTaskWeight > 0) m_doneWeight += m_currentTaskWeight;
-            if (ok) {
-                m_releaseJson = QJsonObject{{"tag_name", tag}};
-                appendPrebuiltTasks(tag, asset);
-                recomputeTotalWeight();
-                runNext();
-                return;
-            }
-
-            emitLog(message);
-            bool found = false;
-            const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
-            if (found && !spec.fallbackAssets.isEmpty()) {
-                emitLog(tr("改用內建 last-known-good 版本來源。"));
-                appendPrebuiltTasks({}, {});
-                recomputeTotalWeight();
-                runNext();
-                return;
-            }
-            fail(message);
-        });
-        bool found = false;
-        const BackendSpec spec = BackendCatalog::find(engineId, variantId, &found);
-        m_needsPython = found && spec.needsPython;
     }
 
     QString engineId() const { return m_engineId; }
     QString variantId() const { return m_variantId; }
-    bool needsPython() const { return m_needsPython; }
+    bool needsPython() const { return true; }
     bool isBusy() const { return m_busy; }
 
     void start() {
@@ -156,7 +121,6 @@ public:
     }
 
     void cancelSession() {
-        if (m_releaseResolver && m_releaseResolver->isRunning()) m_releaseResolver->cancel();
         if (m_downloadJob && m_downloadJob->isRunning()) m_downloadJob->cancel();
         if (m_process) {
             // Kill without waiting: the previous waitForFinished(3000) froze
@@ -183,7 +147,6 @@ private:
     }
 
     void beginInstall(const QString &engineId, const QString &variantId);
-    void appendPrebuiltTasks(const QString &releaseTag, const ReleaseResolver::Asset &asset);
     void appendPythonTasks(const QString &engineId, const QString &variantId);
     void prependPipBootstrapTasks();
     void runNext();
@@ -199,15 +162,11 @@ private:
     BackendInstaller *m_host = nullptr;
     QString m_engineId;
     QString m_variantId;
-    bool m_needsPython = false;
     bool m_busy = false;
 
     QList<Task> m_queue;
     int m_doneWeight = 0;
     int m_totalWeight = 0;
-    QJsonObject m_releaseJson;
-    QString m_downloadedArchive;
-    ReleaseResolver *m_releaseResolver = nullptr;
     DownloadJob *m_downloadJob = nullptr;
     QJsonObject m_manifest;
 
@@ -230,8 +189,6 @@ void BackendInstaller::Session::beginInstall(const QString &engineId, const QStr
     m_variantId = variantId;
     m_doneWeight = 0;
     m_totalWeight = 0;
-    m_releaseJson = QJsonObject();
-    m_downloadedArchive.clear();
     m_manifest = QJsonObject();
     m_queue.clear();
 
@@ -256,87 +213,8 @@ void BackendInstaller::Session::beginInstall(const QString &engineId, const QStr
     emitLog(tr("開始安裝：%1").arg(spec.name));
     emitLog(tr("安裝位置：%1").arg(QDir::toNativeSeparators(stage)));
 
-    if (spec.needsPython) {
-        appendPythonTasks(engineId, variantId);
-        runNext();
-        return;
-    }
-
-    Task resolve;
-    resolve.type = TaskType::ResolveRelease;
-    resolve.label = tr("查詢 %1 發佈資產").arg(spec.releaseRepo);
-    resolve.weight = 1;
-    resolve.url = QString("https://api.github.com/repos/%1/releases?per_page=30").arg(spec.releaseRepo);
-    m_queue << resolve;
+    appendPythonTasks(engineId, variantId);
     runNext();
-}
-
-void BackendInstaller::Session::appendPrebuiltTasks(const QString &releaseTag,
-                                                     const ReleaseResolver::Asset &asset)
-{
-    bool found = false;
-    const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
-    if (!found) { fail(tr("找不到後端規格。")); return; }
-
-    QList<DownloadJob::Source> sources;
-    if (!asset.name.isEmpty() && asset.url.isValid())
-        sources << DownloadJob::Source{asset.url, asset.sha256, asset.size};
-    for (const BackendAsset &fallback : spec.fallbackAssets) {
-        const QUrl fallbackUrl(fallback.url);
-        bool duplicate = false;
-        for (const DownloadJob::Source &source : sources)
-            if (source.url == fallbackUrl) { duplicate = true; break; }
-        if (!duplicate && fallbackUrl.isValid())
-            sources << DownloadJob::Source{fallbackUrl, fallback.sha256, fallback.size};
-    }
-    if (sources.isEmpty()) {
-        fail(tr("找不到 %1 的可下載預編譯包，且沒有可用的內建備援。")
-                 .arg(BackendCatalog::variantLabel(m_variantId)));
-        return;
-    }
-
-    QString effectiveTag = releaseTag;
-    if (effectiveTag.isEmpty()) {
-        const QString path = sources.first().url.path();
-        const int marker = path.indexOf(QStringLiteral("/releases/download/"));
-        if (marker >= 0) {
-            const QString remainder = path.mid(marker + 18);
-            effectiveTag = remainder.section(QLatin1Char('/'), 0, 0);
-        }
-    }
-    m_releaseJson = QJsonObject{{"tag_name", effectiveTag}};
-
-    const QString assetName = !asset.name.isEmpty()
-        ? asset.name : spec.fallbackAssets.first().name;
-    emitLog(tr("目標發佈：%1").arg(effectiveTag));
-    emitLog(tr("選用資產：%1").arg(assetName));
-    const QString archive = QDir(BackendCatalog::variantDir(m_engineId, m_variantId))
-                               .filePath(".staging/" + assetName);
-    Task download;
-    download.type = TaskType::Download;
-    download.label = tr("下載 %1").arg(assetName);
-    download.weight = 8;
-    download.url = sources.first().url.toString();
-    download.filePath = archive;
-    download.sources = sources;
-    download.targetDir = QFileInfo(archive).absolutePath();
-    m_queue << download;
-
-    Task extract;
-    extract.type = TaskType::Extract;
-    extract.label = tr("解壓後端");
-    extract.weight = 2;
-    extract.filePath = archive;
-    extract.targetDir = BackendCatalog::variantDir(m_engineId, m_variantId);
-    extract.isTar = assetName.endsWith(".zip", Qt::CaseInsensitive) ? false : true;
-    m_queue << extract;
-
-    Task finalize;
-    finalize.type = TaskType::Finalize;
-    finalize.label = tr("完成");
-    finalize.weight = 1;
-    finalize.targetDir = BackendCatalog::variantDir(m_engineId, m_variantId);
-    m_queue << finalize;
 }
 
 void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const QString &variantId)
@@ -404,81 +282,57 @@ void BackendInstaller::Session::appendPythonTasks(const QString &engineId, const
 
     bool found = false;
     const BackendSpec spec = BackendCatalog::find(engineId, variantId, &found);
-    if (found && !spec.pipPackages.isEmpty()) {
-        bool shipsSherpaWheel = false;
-        for (const QString &package : spec.pipPackages) {
-            if (package.contains("sherpa_onnx") && package.endsWith(".whl")) shipsSherpaWheel = true;
-        }
-
-        // SECURITY: pre-download direct wheel URLs so we can verify SHA-256
-        // before pip executes arbitrary code from them.
-        for (const QString &package : spec.pipPackages) {
-            if (package.startsWith(QLatin1String("https://")) && package.endsWith(QLatin1String(".whl"), Qt::CaseInsensitive)) {
-                Task wheel;
-                wheel.type = TaskType::Download;
-                wheel.label = tr("下載 wheel 套件");
-                wheel.weight = 2;
-                wheel.url = package;
-                const QString fileName = QUrl(package).fileName();
-                wheel.filePath = QDir(pyRoot).filePath(".download/" + fileName);
-                wheel.sources = {{QUrl(package),
-                                  QStringLiteral("sha256:") + spec.pipPackageHashes.value(package),
-                                  -1}};
-                wheel.targetDir = pyRoot;
-                m_queue << wheel;
-            }
-        }
-
-        QStringList stalePackages;
-        if (shipsSherpaWheel) {
-            stalePackages << "sherpa-onnx-core";
-            // D-08: 清理舊版 nvidia CUDA 相關包，避免多版本 DLL 在 PATH 中衝突
-            stalePackages << "nvidia-cublas-cu12" << "nvidia-cudnn-cu12" << "nvidia-cuda-runtime-cu12" << "nvidia-cufft-cu12";
-        }
-        if (!stalePackages.isEmpty()) {
-            Task cleanup;
-            cleanup.type = TaskType::RunProcess;
-            cleanup.label = tr("清理衝突的 ONNX Runtime 套件");
-            cleanup.weight = 1;
-            cleanup.command = pyRoot + "/python.exe";
-            cleanup.workingDir = pyRoot;
-            cleanup.arguments = QStringList{"-m", "pip", "uninstall", "-y", "-q"} + stalePackages;
-            cleanup.expectZeroExit = false;
-            m_queue << cleanup;
-        }
-
-        const QString index = spec.pipIndexUrl;
-        QStringList torchLike;
-        QStringList standard;
-        for (const QString &package : spec.pipPackages) {
-            if (package.startsWith("torch")) torchLike << package;
-            else standard << package;
-        }
-        if (!torchLike.isEmpty()) {
-            Task pip;
-            pip.type = TaskType::PipInstall;
-            pip.label = tr("安裝 %1 依賴（含 CUDA）").arg(engineId);
-            pip.weight = 12;
-            pip.arguments = torchLike;
-            pip.indexUrl = index;
-            m_queue << pip;
-        }
-        if (!standard.isEmpty()) {
-            Task pip;
-            pip.type = TaskType::PipInstall;
-            pip.label = tr("安裝 %1 依賴").arg(engineId);
-            pip.weight = 6;
-            pip.arguments = standard;
-            pip.indexUrl.clear();
-            m_queue << pip;
-        }
+    if (!found || spec.pipPackages.isEmpty()) {
+        fail(tr("找不到 transcribe.cpp runtime 規格。"));
+        return;
     }
+
+    // SECURITY: download every direct wheel first so pip only runs bytes whose
+    // SHA-256 matches the catalog. Installing the API and native wheels in one
+    // --no-deps call prevents pip from fetching an unpinned dependency.
+    for (const QString &package : spec.pipPackages) {
+        Task wheel;
+        wheel.type = TaskType::Download;
+        wheel.label = tr("下載 transcribe.cpp runtime");
+        wheel.weight = 4;
+        wheel.url = package;
+        const QString fileName = QUrl(package).fileName();
+        wheel.filePath = QDir(pyRoot).filePath(".download/" + fileName);
+        wheel.sources = {{QUrl(package),
+                          QStringLiteral("sha256:") + spec.pipPackageHashes.value(package),
+                          -1}};
+        wheel.targetDir = pyRoot;
+        m_queue << wheel;
+    }
+
+    Task pip;
+    pip.type = TaskType::PipInstall;
+    pip.label = tr("安裝 transcribe.cpp runtime");
+    pip.weight = 8;
+    pip.arguments = spec.pipPackages;
+    m_queue << pip;
 
     Task copyRunner;
     copyRunner.type = TaskType::CopyRunner;
     copyRunner.label = tr("佈署本地轉寫腳本");
     copyRunner.weight = 1;
     m_queue << copyRunner;
+
+    // A manifest is written only after the runtime imports and registers at
+    // least one compute backend. This catches a broken shared site-packages
+    // tree that a bare pip exit code would miss.
+    Task probeRuntime;
+    probeRuntime.type = TaskType::RunProcess;
+    probeRuntime.label = tr("驗證 transcribe.cpp runtime");
+    probeRuntime.weight = 1;
+    probeRuntime.command = QDir(pyRoot).filePath("python.exe");
+    probeRuntime.workingDir = pyRoot;
+    probeRuntime.arguments = {
+        QStringLiteral("-c"),
+        QStringLiteral("import transcribe_cpp as t; assert t.backends(); "
+                       "print(t.native_version(), t.native_provider())")
+    };
+    m_queue << probeRuntime;
 
     Task finalize;
     finalize.type = TaskType::Finalize;
@@ -525,9 +379,7 @@ void BackendInstaller::Session::prependPipBootstrapTasks()
 
 void BackendInstaller::Session::runNext()
 {
-    if ((m_releaseResolver && m_releaseResolver->isRunning())
-        || (m_downloadJob && m_downloadJob->isRunning())
-        || m_process) {
+    if ((m_downloadJob && m_downloadJob->isRunning()) || m_process) {
         return;
     }
 
@@ -542,18 +394,6 @@ void BackendInstaller::Session::runNext()
     Task task = m_queue.takeFirst();
 
     switch (task.type) {
-    case TaskType::ResolveRelease: {
-        bool found = false;
-        const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
-        if (!found) { fail(tr("找不到後端規格。")); return; }
-        m_currentDownloadLabel = task.label;
-        m_currentDownloadTotal = 0;
-        m_currentDownloadReceived = 0;
-        m_currentTaskWeight = task.weight;
-        m_releaseResolver->resolve(spec.releaseRepo, spec.assetPatterns);
-        emitProgress(0, task.label);
-        break;
-    }
     case TaskType::Download: {
         m_currentDownloadLabel = task.label;
         m_currentDownloadTotal = 0;
@@ -580,7 +420,6 @@ void BackendInstaller::Session::runNext()
                 m_downloadCounted = true;
             }
             if (!ok) { fail(message); return; }
-            m_downloadedArchive = task.filePath;
             emitLog(tr("下載完成：%1").arg(task.filePath));
             if (task.url.endsWith(QLatin1String(".whl"), Qt::CaseInsensitive))
                 m_wheelPathMap[task.url] = task.filePath;
@@ -719,8 +558,8 @@ void BackendInstaller::Session::runNext()
             }
             runNext();
         });
-        // `import pip` is exactly the condition the synchronous
-        // BackendCatalog::pythonHasPip() checked.
+        // `import pip` is the only trustworthy readiness check: an interpreter
+        // directory can exist without pip after an interrupted bootstrap.
         proc->start(python, {QStringLiteral("-c"), QStringLiteral("import pip")});
         emitProgress(0, task.label);
         break;
@@ -778,25 +617,19 @@ void BackendInstaller::Session::runNext()
         if (!task.workingDir.isEmpty()) proc->setWorkingDirectory(task.workingDir);
         proc->setProcessChannelMode(QProcess::MergedChannels);
         QStringList args{"-m", "pip", "install", "--no-warn-script-location"};
-        bool hasTorchPackage = false;
-        for (const QString &package : task.arguments) {
-            if (package == "torch" || package == "torchaudio") { hasTorchPackage = true; break; }
-        }
-        if (!task.indexUrl.isEmpty()) args << (hasTorchPackage ? "--index-url" : "--extra-index-url") << task.indexUrl;
-        bool hasSherpaWheel = false;
+        bool allDirectWheels = !task.arguments.isEmpty();
         QStringList resolvedArguments;
         for (const QString &package : task.arguments) {
             // Replace direct wheel URLs with the verified local copy downloaded earlier.
-            const QString local = m_wheelPathMap.value(package, package);
-            resolvedArguments << local;
-            if (package.startsWith(QLatin1String("https://")) && package.contains(QLatin1String("sherpa_onnx")) && package.endsWith(QLatin1String(".whl"), Qt::CaseInsensitive)) {
-                hasSherpaWheel = true;
+            resolvedArguments << m_wheelPathMap.value(package, package);
+            if (!package.startsWith(QLatin1String("https://"))
+                || !package.endsWith(QLatin1String(".whl"), Qt::CaseInsensitive)) {
+                allDirectWheels = false;
             }
         }
-        // D-08: 同時清理可能共存的舊版 CUDA wheel 相關包，避免 PATH 多版本衝突
-        // stalePackages 已在 appendPythonTasks 中處理 nvidia 殘留，這裡確保 pip 重裝時不保留舊依賴
-        if (hasSherpaWheel) args << "--force-reinstall" << "--no-deps";
-        // 對 torch 相關重裝時，pip 會自動處理依賴，保留 --force-reinstall 僅對 sherpa
+        // Every Yumu runtime dependency is a hash-pinned direct wheel. Never let
+        // pip resolve or download an unverified transitive package.
+        if (allDirectWheels) args << "--force-reinstall" << "--no-deps";
         args += resolvedArguments;
         // Same order as RunProcess: wire output/completion before start() and let
         // errorOccurred report a failed start, instead of blocking the UI thread
@@ -852,33 +685,17 @@ void BackendInstaller::Session::runNext()
     case TaskType::Finalize: {
         bool found = false;
         const BackendSpec spec = BackendCatalog::find(m_engineId, m_variantId, &found);
-        const QString exe = BackendCatalog::variantExecutable(m_engineId, m_variantId);
-
-        if (spec.needsPython) {
-            if (!BackendCatalog::isPythonRuntimeReady()) {
-                fail(tr("Python 執行環境未完成初始化。")); return;
-            }
-            m_manifest = QJsonObject{
-                {"engine", m_engineId},
-                {"variant", m_variantId},
-                {"complete", true},
-                {"version", m_releaseJson.value("tag_name").toString()},
-                {"installedAt", QDateTime::currentDateTime().toString(Qt::ISODate)}
-            };
-        } else {
-            if (exe.isEmpty()) {
-                fail(tr("找不到後端可執行檔。請檢查解壓結果。")); return;
-            }
-            const QFileInfo exeInfo(exe);
-            m_manifest = QJsonObject{
-                {"engine", m_engineId},
-                {"variant", m_variantId},
-                {"executable", exeInfo.isAbsolute() ? QDir(task.targetDir).relativeFilePath(exe) : exe},
-                {"version", m_releaseJson.value("tag_name").toString()},
-                {"source", "prebuilt"},
-                {"installedAt", QDateTime::currentDateTime().toString(Qt::ISODate)}
-            };
+        if (!found || !BackendCatalog::isPythonRuntimeReady()) {
+            fail(tr("Python 執行環境未完成初始化。")); return;
         }
+        m_manifest = QJsonObject{
+            {"engine", m_engineId},
+            {"variant", m_variantId},
+            {"complete", true},
+            {"version", spec.version},
+            {"package", "transcribe-cpp"},
+            {"installedAt", QDateTime::currentDateTime().toString(Qt::ISODate)}
+        };
         if (BackendCatalog::writeManifest(m_engineId, m_variantId, m_manifest)) {
             complete(m_manifest);
         } else {
@@ -949,45 +766,6 @@ void BackendInstaller::Session::startExtraction(const Task &task)
                 else { QDir().mkpath(QFileInfo(target).absolutePath()); QFile::remove(target); QFile::copy(src, target); }
             }
             QDir(dest).removeRecursively();
-        } else {
-            QDirIterator it(dest, QDir::Dirs | QDir::NoDotAndDotDot);
-            while (it.hasNext()) {
-                const QString path = it.next();
-                if (it.fileName().startsWith(QStringLiteral("whisper.cpp-"))) {
-                    const QString shortName = QDir(dest).filePath(QStringLiteral("s"));
-                    if (QDir(shortName).exists()) QDir(shortName).removeRecursively();
-                    // D-06: rename 無原子性，失敗時嘗試複製並回滾
-                    if (!QDir().rename(path, shortName)) {
-                        emitLog(tr("重命名失敗，嘗試複製..."));
-                        // 遞歸複製作為回退
-                        QDirIterator srcIt(path, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-                        bool copyOk = true;
-                        while (srcIt.hasNext()) {
-                            const QString src = srcIt.next();
-                            const QString rel = QDir(path).relativeFilePath(src);
-                            const QString dst = QDir(shortName).filePath(rel);
-                            if (srcIt.fileInfo().isDir()) {
-                                if (!QDir().mkpath(dst)) { copyOk = false; break; }
-                            } else {
-                                QDir().mkpath(QFileInfo(dst).absolutePath());
-                                if (!QFile::copy(src, dst)) { copyOk = false; break; }
-                            }
-                        }
-                        if (copyOk) {
-                            QDir(path).removeRecursively();
-                            emitLog(tr("已將源碼目錄複製為 %1").arg(QDir::toNativeSeparators(shortName)));
-                        } else {
-                            QDir(shortName).removeRecursively();
-                            fail(tr("無法縮短源碼目錄，將保留長路徑：%1").arg(path));
-                            // 不中斷流程，後續 isWhisperRoot 會遍歷子目錄容錯
-                            emitLog(tr("保留長路徑，重試配置。"));
-                        }
-                    } else {
-                        emitLog(tr("已將源碼目錄縮短為 %1").arg(QDir::toNativeSeparators(shortName)));
-                    }
-                    break;
-                }
-            }
         }
         runNext();
     });
@@ -998,7 +776,6 @@ void BackendInstaller::Session::fail(const QString &message)
 {
     emitLog(tr("✗ %1").arg(message));
     m_busy = false;
-    if (m_releaseResolver && m_releaseResolver->isRunning()) m_releaseResolver->cancel();
     if (m_downloadJob) { m_downloadJob->cancel(); m_downloadJob->deleteLater(); m_downloadJob = nullptr; }
     m_process = nullptr;
     const QString key = m_host ? m_host->sessionKey(m_engineId, m_variantId) : QString();
@@ -1127,17 +904,15 @@ void BackendInstaller::install(const QString &engineId, const QString &variantId
     if (m_sessions.contains(key)) return; // already installing this variant
 
     bool found = false;
-    const BackendSpec spec = BackendCatalog::find(engineId, variantId, &found);
+    BackendCatalog::find(engineId, variantId, &found);
     if (!found) {
         emit finished(engineId, variantId, false, tr("找不到引擎 %1 的變體 %2。").arg(engineId, variantId));
         return;
     }
 
-    // Python 引擎共用同一個私有執行環境（python/ 目錄與 pip site-packages 為全局資源）。
-    // 若已有 Python 任務正在執行，後續 Python 任務需排隊，避免同時寫入同一 zip/目錄或並行 pip
-    // 破壞 site-packages。此為獨立命令行（isolated command line）模型下的關鍵序列化點。
-    // 非 Python 引擎（whisper.cpp 預編譯）各自擁有獨立 variantDir，可完全並行。
-    if (spec.needsPython && isPythonBusy()) {
+    // Every install writes the same shared Python/site-packages tree, so only
+    // one session may run at a time; later requests wait instead of racing pip.
+    if (isPythonBusy()) {
         enqueuePythonPending(engineId, variantId);
         const QString msg = tr("Python 執行環境正由 [%1/%2] 佔用，[%3/%4] 已排入等候佇列（隊列 %5）。")
             .arg(m_sessions.keys().join(","), QString::number(m_sessions.size()),

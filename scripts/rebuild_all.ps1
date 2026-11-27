@@ -1,11 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
     一鍵腳本：從源代碼構建 YumuStudio。
 
 .DESCRIPTION
-    只構建主程式。轉寫引擎（whisper.cpp / faster-whisper / FunASR 等）
-    及模型由程式內的「設定 → 音訊轉寫引擎」於執行時自動下載或本機編譯，
-    因此不需要 whisper.cpp 源碼，也不需要 Vulkan SDK。
+    只構建主程式。單一 transcribe.cpp runtime 及 GGUF 模型由程式內的
+    「設定 → 引擎」於執行時按需下載，因此不需要 whisper.cpp 源碼、
+    CUDA Toolkit 或 Vulkan SDK。
 
 .PARAMETER QtPath
     Qt6 MSVC 路徑，例如 C:\Qt\6.11.0\msvc2022_64。
@@ -17,17 +17,21 @@
 .PARAMETER Launch
     構建成功後立即啟動程式。
 
+.PARAMETER NoVersionBump
+    沿用目前 VERSION；不自動遞增 patch 版號。供 CI 或重建同一版本使用。
+
 .EXAMPLE
-    # 一般建構（最常用）
+    # 一般建構（最常用；會自動把版本 patch +1）
     .\rebuild_all.ps1
 
-    # 指定 Qt 路徑並在建置後啟動
-    .\rebuild_all.ps1 -QtPath "C:\Qt\6.11.0\msvc2022_64" -Launch
+    # 指定 Qt 路徑、維持目前版本並在建置後啟動
+    .\rebuild_all.ps1 -QtPath "C:\Qt\6.11.0\msvc2022_64" -NoVersionBump -Launch
 #>
 param(
     [string]$QtPath         = "",
     [switch]$Clean          = $false,
-    [switch]$Launch         = $false
+    [switch]$Launch         = $false,
+    [switch]$NoVersionBump  = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,6 +79,17 @@ $yb = "$yumuRoot\build"
 if ($Clean -and (Test-Path $yb)) {
     Log "清除舊 YumuStudio build..."
     Remove-Item -Recurse -Force $yb
+}
+
+# ─── 版本號 ─────────────────────────────────────────────────────────────────
+if (-not $NoVersionBump) {
+    Log "遞增版本號..."
+    $newVersion = & (Join-Path $PSScriptRoot "bump_version.ps1")
+    if (-not $newVersion) { ERR "版本號遞增失敗" }
+    OK "版本：$newVersion"
+} else {
+    $currentVersion = (Get-Content (Join-Path $yumuRoot "VERSION") -Raw).Trim()
+    OK "版本（未遞增）：$currentVersion"
 }
 
 # ─── 構建 YumuStudio ─────────────────────────────────────────────────────────

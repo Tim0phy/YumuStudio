@@ -10,6 +10,9 @@ struct SubtitleEntry {
     qint64  endMs   = 0;
     QString text;
     QString translation;
+    // Decoder confidence (log-probability) when the runtime exposes it; < 0
+    // means unknown (imported SRT, models without confidence). Never exported.
+    float   confidence = -1.0f;
 };
 
 struct SubtitleStyle {

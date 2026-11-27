@@ -15,20 +15,23 @@ struct LocalModelFile {
     qint64 size = -1;
 };
 
+// Every supported model is one GGUF file executed by the single
+// transcribe.cpp runtime. The language fields drive both Settings and the
+// worker so a model never receives a language hint it does not accept.
 struct LocalModelSpec {
     QString engine;
     QString id;
     QString name;
     QString description;
-    QList<LocalModelFile> files;
-    QString archiveName;
-    QStringList requiredFiles;
-    bool archive = false;
+    LocalModelFile file;
     QString category;
     QString sizeLabel;
     int speedScore = 3;
     int accuracyScore = 3;
     QStringList tags;
+    QStringList languages;
+    bool acceptsLanguageHint = true;
+    bool supportsLanguageDetection = false;
 };
 
 struct LocalEngineSpec {
@@ -41,7 +44,7 @@ struct LocalEngineSpec {
 };
 
 // Defined in the .cpp: runs the file-system halves of the model lifecycle
-// (import copy, extracted-archive publish, remove) off the UI thread.
+// (import copy and remove) off the UI thread.
 class ModelFileWorker;
 
 class LocalModelManager : public QObject {
@@ -50,10 +53,16 @@ public:
     explicit LocalModelManager(QObject *parent = nullptr);
     static QList<LocalModelSpec> catalog();
     static QList<LocalEngineSpec> engines();
+    static LocalModelSpec find(const QString &modelId, bool *found = nullptr);
     static QStringList supportedLanguageCodes(const QString &engine, const QString &modelId);
+    static QStringList allLanguageCodes();
+    static bool supportsLanguage(const LocalModelSpec &spec, const QString &code);
+    static QString defaultLanguage(const LocalModelSpec &spec);
+    static QString resolveLanguage(const LocalModelSpec &spec, const QString &requested);
     static QString languageDisplayName(const QString &code);
     static QString defaultRoot();
     static QString modelDir(const QString &engine, const QString &id, const QString &root = {});
+    static QString modelPath(const LocalModelSpec &spec, const QString &root = {});
     static bool isInstalled(const LocalModelSpec &spec, const QString &root = {});
     QStringList installed(const QString &engine, const QString &root = {});
     void download(const LocalModelSpec &spec, const QString &root = {});
@@ -79,22 +88,15 @@ private:
     void downloadNext();
     void startFileJob(ModelFileWorker *worker);
     void finish(bool ok, const QString &message);
-    void fail(const QString &message);
-    void startArchiveExtraction(const QString &dir, const QString &archive);
+    QString installedCacheKey(const QString &engine, const QString &root) const;
     class QNetworkAccessManager *m_network = nullptr;
     class DownloadJob *m_downloadJob = nullptr;
     LocalModelSpec m_current;
     QString m_root;
-    int m_fileIndex = -1;
-    qint64 m_doneBytes = 0;
-    qint64 m_totalBytes = 0;
-    class QProcess *m_extractProcess = nullptr;
     QHash<QString, class QNetworkReply *> m_updateReplies;
     // Install cache: key = engine+sep+root, val = list of installed model ids.
-    // invalidated on download/remove/importFolder/finish/fail.
     QHash<QString, QStringList> m_installedCache;
-    QString installedCacheKey(const QString &engine, const QString &root) const;
-    // Worker thread of the current import/finalize/remove job; null when idle.
+    // Worker thread of the current import/remove job; null when idle.
     QPointer<QThread> m_fileThread;
     bool m_userCancelled = false;
 };

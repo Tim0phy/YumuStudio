@@ -11,7 +11,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(":/app.ico"));
     app.setApplicationName("Yumu Studio");
-    app.setApplicationVersion("2.0.0");
+    app.setApplicationVersion(QStringLiteral(APP_VERSION));
     app.setOrganizationName("YumuStudio");
 
     AppConfig::instance().load();

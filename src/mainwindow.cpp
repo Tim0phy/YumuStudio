@@ -426,7 +426,7 @@ QWidget *MainWindow::buildWorkspace() {
     m_rightTranscriptBtn = mkTool("\xf0\x9f\x93\x9d", tr("轉寫文字"), tr("轉寫文字預覽"));
     m_rightStyleBtn = mkTool("\xf0\x9f\x8e\xa8", tr("字幕樣式"), tr("字幕樣式"));
     m_rightGlossBtn = mkTool("\xf0\x9f\x93\x96", tr("專屬詞庫"), tr("專屬詞庫"));
-    m_rightPromptBtn = mkTool("\xf0\x9f\x92\xac", tr("提示詞"), tr("轉寫提示詞（whisper.cpp / faster-whisper）"));
+    m_rightPromptBtn = mkTool("\xf0\x9f\x92\xac", tr("提示詞"), tr("轉寫提示詞（transcribe.cpp）"));
     m_rightTranscriptBtn->setChecked(true);
     connect(m_rightTranscriptBtn, &QToolButton::clicked, this, [this] { onRightToolbarPage(0); });
     connect(m_rightStyleBtn, &QToolButton::clicked, this, [this] { onRightToolbarPage(1); });
@@ -645,7 +645,7 @@ void MainWindow::retranslateUi() {
     if (m_rightGlossBtn) m_rightGlossBtn->setText(tr("專屬詞庫"));
     if (m_rightPromptBtn) {
         m_rightPromptBtn->setText(tr("提示詞"));
-        m_rightPromptBtn->setToolTip(tr("轉寫提示詞（whisper.cpp / faster-whisper）"));
+        m_rightPromptBtn->setToolTip(tr("轉寫提示詞（transcribe.cpp）"));
     }
     if (m_timelineLabel) m_timelineLabel->setText(tr("時間軸"));
     if (m_previewLabel) m_previewLabel->setText(tr("預覽"));
@@ -691,20 +691,24 @@ void MainWindow::retranslateUi() {
 void MainWindow::refreshLanguageChoices() {
     if (!m_languageCombo) return;
     const auto &cfg = AppConfig::instance();
-    const QStringList codes = LocalModelManager::supportedLanguageCodes(cfg.whisper.engine, cfg.whisper.modelId);
-    const QString wanted = cfg.whisper.language.isEmpty() ? "auto" : cfg.whisper.language;
+    bool found = false;
+    const LocalModelSpec spec = LocalModelManager::find(cfg.whisper.modelId, &found);
+    const QStringList codes = LocalModelManager::supportedLanguageCodes(
+        found ? spec.engine : QStringLiteral("transcribe.cpp"),
+        found ? spec.id : QStringLiteral("whisper_large_v3_turbo"));
+    const QString wanted = found
+        ? LocalModelManager::resolveLanguage(spec, cfg.whisper.language)
+        : QStringLiteral("auto");
     const QSignalBlocker blocker(m_languageCombo);
     m_languageCombo->clear();
-    m_languageCombo->addItem(tr(LocalModelManager::languageDisplayName("auto").toUtf8().constData()), "auto");
-    for (const auto &code : codes) {
-        if (code == "auto") continue;
+    for (const auto &code : codes)
         m_languageCombo->addItem(tr(LocalModelManager::languageDisplayName(code).toUtf8().constData()), code);
-    }
     int index = m_languageCombo->findData(wanted);
-    if (index < 0) {
-        index = 0;
+    if (index < 0) index = 0;
+    const QString resolved = m_languageCombo->itemData(index).toString();
+    if (resolved != cfg.whisper.language) {
         auto &mutableConfig = AppConfig::instance();
-        mutableConfig.whisper.language = "auto";
+        mutableConfig.whisper.language = resolved;
         mutableConfig.save();
     }
     m_languageCombo->setCurrentIndex(index);
@@ -892,69 +896,45 @@ void MainWindow::startTranscription() {
     if (hasActiveTask()) return;
 
     auto &cfg = AppConfig::instance();
-    if (cfg.whisper.engine.compare("whisper.cpp", Qt::CaseInsensitive) == 0) {
-        QString installedVariant;
-        const QString installedCli = BackendCatalog::resolveWhisperCli(cfg.whisper.computeDevice, &installedVariant);
-        if (!installedCli.isEmpty()) {
-            cfg.paths.engineRoot = BackendCatalog::installRoot();
-            cfg.paths.whisperCliPath = installedCli;
-            cfg.whisper.cliPath = installedCli;
-            cfg.whisper.computeDevice = installedVariant;
-            cfg.save();
-        }
+    bool modelFound = false;
+    LocalModelSpec spec = LocalModelManager::find(cfg.whisper.modelId, &modelFound);
+    if (!modelFound) {
+        // Old engines' model IDs are not compatible with the new GGUF catalog.
+        spec = LocalModelManager::find("whisper_large_v3_turbo", &modelFound);
+        cfg.whisper.modelId = spec.id;
     }
-    if (cfg.whisper.engine == "whisper.cpp"
-        && BackendCatalog::installedVariants("whisper.cpp").isEmpty()
-        && cfg.whisper.cliPath.isEmpty()) {
-        QMessageBox::information(this, tr("Backend required"),
-            tr("The whisper.cpp backend is not installed. Open Settings → Audio transcription engines, pick a variant and install it."));
+    if (!modelFound) {
+        QMessageBox::information(this, tr("Model not ready"),
+            tr("No transcription model is selected. Open Settings and download one."));
         openSettings();
         return;
     }
-    if (cfg.whisper.engine != "whisper.cpp"
-        && !BackendCatalog::isPythonRuntimeReady()
-        && (cfg.whisper.runnerPath.isEmpty() || !QFileInfo(cfg.whisper.runnerPath).isFile())) {
-        QMessageBox::information(this, tr("Engine runner required"),
-            tr("This local engine needs a runner executable. Set it in Settings -> Paths."));
+
+    cfg.whisper.engine = spec.engine;
+    cfg.whisper.modelPath = LocalModelManager::modelPath(spec, cfg.paths.modelRoot);
+    cfg.whisper.language = LocalModelManager::resolveLanguage(spec, cfg.whisper.language);
+    if (cfg.whisper.computeDevice.compare("cuda", Qt::CaseInsensitive) == 0
+        || cfg.whisper.computeDevice.trimmed().isEmpty())
+        cfg.whisper.computeDevice = QStringLiteral("auto");
+
+    const bool runtimeReady = BackendCatalog::isInstalled("transcribe.cpp", "auto");
+    const bool manualRunner = !runtimeReady
+        && !cfg.whisper.runnerPath.trimmed().isEmpty()
+        && QFileInfo(cfg.whisper.runnerPath).isFile()
+        && cfg.whisper.runnerPath != BackendCatalog::pythonExecutable();
+    if (!runtimeReady && !manualRunner) {
+        QMessageBox::information(this, tr("Engine required"),
+            tr("The transcribe.cpp runtime is not installed. Open Settings → Engines and install it."));
         openSettings();
         return;
     }
-    // Python engines run through sherpa-onnx / CTranslate2 / PyTorch — none of
-    // them provide a Vulkan backend. Fail fast here instead of mid-run inside
-    // the runner with an English traceback.
-    if (cfg.whisper.engine != "whisper.cpp"
-        && cfg.whisper.computeDevice.trimmed().compare("vulkan", Qt::CaseInsensitive) == 0) {
-        QMessageBox::information(this, tr("Device not supported"),
-            tr("This engine does not support Vulkan. Switch to CPU under Settings → Device, or (NVIDIA GPUs) install the CUDA build and select CUDA."));
+    if (!LocalModelManager::isInstalled(spec, cfg.paths.modelRoot)) {
+        QMessageBox::information(this, tr("Model not ready"),
+            tr("The selected model is incomplete. Open Settings and finish the download first."));
         openSettings();
         return;
     }
-    if (!cfg.whisper.modelId.isEmpty()) {
-        for (const auto &spec : LocalModelManager::catalog()) {
-            const bool installedInRoot = LocalModelManager::isInstalled(spec, cfg.paths.modelRoot);
-            const bool configuredFileExists = cfg.whisper.engine.compare("whisper.cpp", Qt::CaseInsensitive) == 0
-                && !cfg.whisper.modelPath.isEmpty()
-                && QFileInfo::exists(cfg.whisper.modelPath)
-                && QFileInfo(cfg.whisper.modelPath).isFile();
-            if (spec.engine.compare(cfg.whisper.engine, Qt::CaseInsensitive) == 0 && spec.id == cfg.whisper.modelId &&
-                !installedInRoot && !configuredFileExists) {
-                QMessageBox::information(this, tr("Model not ready"),
-                    tr("The selected model is incomplete. Open Settings and finish the download first."));
-                openSettings();
-                return;
-            }
-        }
-    }
-    const QFileInfo modelInfo(cfg.whisper.modelPath);
-    const bool nativeEngine = cfg.whisper.engine.compare("whisper.cpp", Qt::CaseInsensitive) == 0;
-    const bool validModelPath = nativeEngine ? modelInfo.isFile() : (modelInfo.isFile() || modelInfo.isDir());
-    if (cfg.whisper.modelPath.isEmpty() || !validModelPath) {
-        auto r = QMessageBox::question(this, tr("Settings required"),
-            tr("A valid model file or model folder is required before transcription.\nOpen Settings now?"),
-            QMessageBox::Yes | QMessageBox::No);
-        if (r == QMessageBox::Yes) openSettings();
-        return;
-    }
+    cfg.save();
 
     if (m_model->rowCount() > 0) {
         auto r = QMessageBox::question(this, tr("Confirm"),
@@ -971,25 +951,89 @@ void MainWindow::startTranscription() {
 }
 
 void MainWindow::onSegmentReady(SubtitleEntry entry) {
-    if (AppConfig::instance().whisper.useGlossary) {
-        const QList<GlossaryEntry> glossary = Glossary::load();
-        if (!glossary.isEmpty())
-            entry.text = Glossary::applyToText(glossary, entry.text);
-    }
+    // The worker applies the glossary once per job before emitting; reloading
+    // the JSON and recompiling its regexes for every cue was the hot path here.
     m_model->appendEntry(entry);
 }
 
+namespace {
+
+// Correction settings fall back to the translation service when left blank.
+CorrectionParams resolveCorrectionParams() {
+    const auto &cfg = AppConfig::instance();
+    CorrectionParams params = cfg.correction;
+    if (params.apiKey.trimmed().isEmpty())
+        params.apiKey = cfg.translation.apiKey;
+    if (params.ollamaUrl.trimmed().isEmpty())
+        params.ollamaUrl = cfg.translation.ollamaUrl;
+    if (params.ollamaModel.trimmed().isEmpty())
+        params.ollamaModel = cfg.translation.ollamaModel;
+    if (params.geminiModel.trimmed().isEmpty())
+        params.geminiModel = cfg.translation.geminiModel;
+    return params;
+}
+
+bool correctionReady(const CorrectionParams &params) {
+    if (params.backend == CorrectionBackend::Ollama)
+        return !params.ollamaUrl.trimmed().isEmpty() && !params.ollamaModel.trimmed().isEmpty();
+    return !params.apiKey.trimmed().isEmpty();
+}
+
+// Cheapest useful signal without a second decoder pass: confidence when the
+// runtime reports it, otherwise shape/duplication heuristics.
+QList<int> suspiciousRows(const QList<SubtitleEntry> &entries) {
+    QList<int> rows;
+    for (int i = 0; i < entries.size(); ++i) {
+        const SubtitleEntry &entry = entries[i];
+        bool suspect = entry.confidence >= 0.0f && entry.confidence < -0.55f;
+        if (entry.confidence < 0.0f) {
+            const int length = entry.text.trimmed().size();
+            suspect = length < 4 || length > 90
+                      || (i > 0 && entry.text == entries[i - 1].text);
+        }
+        if (suspect) rows << i;
+    }
+    if (rows.size() > 200) rows = rows.mid(0, 200);
+    return rows;
+}
+
+} // namespace
+
 void MainWindow::onTranscriptionFinished(bool ok, const QString &err) {
     if (m_stopTranscribeButton) m_stopTranscribeButton->setVisible(false);
-    endTask();
     m_model->reIndex();
     if (!ok) {
+        endTask();
         // A user-initiated stop settles as a failed job; report it as a stop, not as
         // a transcription error the user has to dismiss.
         if (m_whisper && m_whisper->stopRequested()) updateStatusBar(tr("已由使用者停止轉寫。"));
         else QMessageBox::warning(this, tr("Transcription failed"), err);
+        return;
     }
-    else     updateStatusBar(tr("Done: %1 subtitles generated").arg(m_model->rowCount()));
+
+    // Two-stage pipeline: the fast transcript is already on screen; only the
+    // suspicious cues go to the correction service, so the user sees live
+    // progress and a single undo step instead of a silent second full pass.
+    if (AppConfig::instance().whisper.autoRefine) {
+        const QList<int> rows = suspiciousRows(m_model->entries());
+        const CorrectionParams params = resolveCorrectionParams();
+        if (!rows.isEmpty() && correctionReady(params)) {
+            QList<SubtitleEntry> subset;
+            subset.reserve(rows.size());
+            for (int row : rows) subset << m_model->entryAt(row);
+            m_model->beginTimelineEdit();
+            m_refineCount = rows.size();
+            m_refiningAfterTranscription = true;
+            setProgress(0, tr("正在精修可疑字幕…"));
+            m_corrector->correct(subset, params, rows);
+            return; // the task stays active until correction finishes
+        }
+        if (!rows.isEmpty())
+            updateStatusBar(tr("精修服務未設定，已略過自動精修"));
+    }
+
+    endTask();
+    updateStatusBar(tr("Done: %1 subtitles generated").arg(m_model->rowCount()));
 }
 
 void MainWindow::stopTranscription() {
@@ -1046,17 +1090,7 @@ void MainWindow::startSubtitleCorrection() {
     }
     if (hasActiveTask()) return;
 
-    const auto &cfg = AppConfig::instance();
-    CorrectionParams params = cfg.correction;
-    // Fall back to translation settings when correction fields are left blank.
-    if (params.apiKey.trimmed().isEmpty())
-        params.apiKey = cfg.translation.apiKey;
-    if (params.ollamaUrl.trimmed().isEmpty())
-        params.ollamaUrl = cfg.translation.ollamaUrl;
-    if (params.ollamaModel.trimmed().isEmpty())
-        params.ollamaModel = cfg.translation.ollamaModel;
-    if (params.geminiModel.trimmed().isEmpty())
-        params.geminiModel = cfg.translation.geminiModel;
+    const CorrectionParams params = resolveCorrectionParams();
 
     if ((params.backend == CorrectionBackend::OpenAI
          || params.backend == CorrectionBackend::Anthropic
@@ -1080,6 +1114,18 @@ void MainWindow::onSubtitleCorrected(int index, QString text) {
 }
 
 void MainWindow::onCorrectionFinished(bool ok, const QString &err) {
+    if (m_refiningAfterTranscription) {
+        m_refiningAfterTranscription = false;
+        endTask();
+        emit m_model->entriesChanged();
+        m_waveform->update();
+        if (!ok) {
+            updateStatusBar(tr("精修失敗：%1").arg(err.left(120)));
+            return;
+        }
+        updateStatusBar(tr("精修完成：已更新 %1 段").arg(m_refineCount));
+        return;
+    }
     endTask();
     if (!ok) {
         QMessageBox::warning(this, tr("Correction failed"), err);
@@ -1296,12 +1342,12 @@ void MainWindow::ensureRuntimeBackend() {
     // When no backend is installed we just leave a hint in the status bar so
     // the user can open the Engine Center whenever it suits them (starting a
     // transcription without a backend also guides them there).
-    if (!BackendCatalog::installedVariants("whisper.cpp").isEmpty())
+    if (BackendCatalog::isInstalled("transcribe.cpp", "auto"))
         return;
     auto &config = AppConfig::instance();
     config.system.onboardingDone = true;
     config.save();
-    updateStatusBar(tr("whisper.cpp backend is not installed yet. Open Settings to install it."));
+    updateStatusBar(tr("transcribe.cpp runtime is not installed yet. Open Settings to install it."));
 }
 
 void MainWindow::openSettings() {

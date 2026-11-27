@@ -10,7 +10,6 @@ class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QPushButton;
 class QPlainTextEdit;
 class QProgressBar;
@@ -85,7 +84,6 @@ private:
     QLineEdit *m_modelRoot = nullptr;
     QLineEdit *m_storageRoot = nullptr;
     QLineEdit *m_runnerPath = nullptr;
-    QListWidget *m_engineList = nullptr;
     QString m_selectedEngine;
     QLabel *m_engineTitle = nullptr;
     QLabel *m_engineDescription = nullptr;
@@ -105,6 +103,7 @@ private:
     QPushButton *m_upgradeButton = nullptr;
     QComboBox *m_computeDevice = nullptr;
     QComboBox *m_precision = nullptr;
+    QComboBox *m_modelLanguageFilter = nullptr;
     QLineEdit *m_modelSearch = nullptr;
     QCheckBox *m_onlyInstalled = nullptr;
     QVBoxLayout *m_modelListLayout = nullptr;
@@ -128,6 +127,7 @@ private:
     QComboBox *m_language = nullptr;
     QCheckBox *m_translate = nullptr;
     QCheckBox *m_useGlossary = nullptr;
+    QCheckBox *m_autoRefine = nullptr;
 
     // System settings.
     QComboBox *m_uiLanguage = nullptr;

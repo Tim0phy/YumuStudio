@@ -33,7 +33,8 @@ namespace UiTheme {
 
     QColor danger();        QColor dangerBg();      QColor dangerBgHover();
     QColor dangerText();    QColor dangerBorder();
-    QColor success();       QColor successBorder();
+    QColor dangerHover();   QColor dangerPressed();
+    QColor success();       QColor successBorder(); QColor successBg();
     QColor warning();
 
     QColor wave();          QColor wavePlayed();    QColor grid();

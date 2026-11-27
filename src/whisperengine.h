@@ -7,9 +7,11 @@
 #include "subtitlemodel.h"
 
 struct WhisperParams {
-    QString engine = "whisper.cpp";
+    QString engine = "transcribe.cpp";
     QString modelId;
     QString modelPath;
+    // Kept in the persisted config for backward compatibility; the
+    // transcribe.cpp runtime does not use a separate CLI or precision setting.
     QString cliPath;
     QString runnerPath;
     QString language  = "auto";
@@ -18,8 +20,10 @@ struct WhisperParams {
     int     threads   = 4;
     bool    translate = false;
     bool    useGlossary = true;
-    // Free-text transcription prompt (whisper.cpp --prompt,
-    // faster-whisper initial_prompt). Empty = previous behaviour.
+    // Accurate mode: after transcription, send only the suspicious cues to the
+    // configured correction service instead of the whole file.
+    bool    autoRefine = false;
+    // Free-text transcription prompt. Empty = no custom prompt.
     QString customPrompt;
 };
 

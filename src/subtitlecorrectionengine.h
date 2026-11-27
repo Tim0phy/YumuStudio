@@ -32,7 +32,10 @@ public:
     explicit SubtitleCorrectionEngine(QObject *parent = nullptr);
     ~SubtitleCorrectionEngine();
 
-    void correct(const QList<SubtitleEntry> &entries, const CorrectionParams &params);
+    // rows: optional model row for each entry, used when only a subset of the
+    // timeline is corrected. Empty means the entries are the whole timeline.
+    void correct(const QList<SubtitleEntry> &entries, const CorrectionParams &params,
+                 const QList<int> &rows = {});
     bool isBusy() const { return m_busy; }
 
 signals:

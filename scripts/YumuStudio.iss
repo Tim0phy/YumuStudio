@@ -4,7 +4,7 @@
 ;   ISCC scripts\YumuStudio.iss
 
 #define MyAppName "Yumu Studio"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "YumuStudio"
 #define MyAppExeName "YumuStudio.exe"
 #define MyAppSourceDir "..\YumuStudio_Portable"
@@ -38,7 +38,7 @@ Name: "launch"; Description: "&Launch Yumu Studio after installation"; GroupDesc
 
 [Files]
 Source: "{#MyAppSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; Models and engines (torch/CUDA/whisper.cpp/model.bin, several GB) are downloaded
+; The transcribe.cpp runtime and GGUF models (several GB total) are downloaded
 ; by the app at runtime, so they are excluded to keep a single Setup.exe under
 ; Inno's ~4.2 GB one-file limit. *.pyc bytecode caches are regenerated on demand.
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "\engines,\models,*.pyc,portable.flag"

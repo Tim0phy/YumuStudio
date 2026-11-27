@@ -147,4 +147,8 @@ private:
     SettingsDialog *m_settingsPage  = nullptr;
     LocalModelManager *m_updateManager = nullptr;
     int              m_activeTasks  = 0;
+    // Two-stage pipeline state: the transcription finished and only the flagged
+    // cues are being refined, so the task stays active and the status bar says so.
+    bool             m_refiningAfterTranscription = false;
+    int              m_refineCount = 0;
 };

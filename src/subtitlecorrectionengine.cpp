@@ -20,6 +20,7 @@ class CorrectionWorker : public QObject {
     Q_OBJECT
 public:
     QList<SubtitleEntry> entries;
+    QList<int>           rows;
     CorrectionParams     params;
 
 signals:
@@ -49,8 +50,10 @@ public slots:
             QStringList results = correctBatch(texts, err);
             if (!err.isEmpty()) { emit finished(false, err); return; }
 
-            for (int k = 0; k < results.size() && (i + k) < total; ++k)
-                emit entryCorrected(i + k, results[k]);
+            for (int k = 0; k < results.size() && (i + k) < total; ++k) {
+                const int row = (i + k) < rows.size() ? rows[i + k] : i + k;
+                emit entryCorrected(row, results[k]);
+            }
         }
         emit progressChanged(100, tr("Correction complete"));
         emit finished(true, {});
@@ -338,13 +341,15 @@ SubtitleCorrectionEngine::~SubtitleCorrectionEngine() {
 }
 
 void SubtitleCorrectionEngine::correct(const QList<SubtitleEntry> &entries,
-                                       const CorrectionParams &params)
+                                       const CorrectionParams &params,
+                                       const QList<int> &rows)
 {
     if (m_busy) return;
     m_busy   = true;
     m_thread = new QThread(this);
     m_worker = new CorrectionWorker();
     m_worker->entries = entries;
+    m_worker->rows    = rows;
     m_worker->params  = params;
     m_worker->moveToThread(m_thread);
 

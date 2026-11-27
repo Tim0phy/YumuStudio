@@ -1,5 +1,6 @@
 #include "promptcard.h"
 #include "appconfig.h"
+#include "uitheme.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -15,9 +16,9 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
     m_title = new QLabel(tr("轉寫提示詞"), this);
     m_title->setObjectName(QStringLiteral("yumuCardTitle"));
     root->addWidget(m_title);
-    m_hint = new QLabel(tr("一句起兩句止，描述口音、領域或專有名詞。生效於 whisper.cpp 與 faster-whisper；其他引擎沿用專屬詞庫。清空即還原。"), this);
+    m_hint = new QLabel(tr("一句起兩句止，描述口音、領域或專有名詞。模型支援 context prompt 時會與專屬詞庫一併傳入；清空即還原。"), this);
     m_hint->setWordWrap(true);
-    m_hint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_hint->setStyleSheet(QStringLiteral("color:%1; font-size:8pt; background:transparent;").arg(UiTheme::hex(UiTheme::textMuted())));
     root->addWidget(m_hint);
 
     m_edit = new QTextEdit(this);
@@ -30,7 +31,7 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
 
     auto *btnRow = new QHBoxLayout;
     m_count = new QLabel(tr("0 字"), this);
-    m_count->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_count->setStyleSheet(QStringLiteral("color:%1; font-size:8pt; background:transparent;").arg(UiTheme::hex(UiTheme::textMuted())));
     btnRow->addWidget(m_count);
     btnRow->addStretch();
     m_clearBtn = new QPushButton(tr("清除"), this);
@@ -53,7 +54,7 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
 
 void PromptCard::retranslateUi() {
     if (m_title) m_title->setText(tr("轉寫提示詞"));
-    if (m_hint) m_hint->setText(tr("一句起兩句止，描述口音、領域或專有名詞。生效於 whisper.cpp 與 faster-whisper；其他引擎沿用專屬詞庫。清空即還原。"));
+    if (m_hint) m_hint->setText(tr("一句起兩句止，描述口音、領域或專有名詞。模型支援 context prompt 時會與專屬詞庫一併傳入；清空即還原。"));
     if (m_edit) m_edit->setPlaceholderText(tr("例如：這是香港科技播客，講者有陳生同阿May，成日提到大語言模型同RAG。"));
     if (m_count) m_count->setText(tr("%1 字").arg(m_edit ? m_edit->toPlainText().trimmed().size() : 0));
     if (m_clearBtn) m_clearBtn->setText(tr("清除"));

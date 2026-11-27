@@ -22,8 +22,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
-#include <QListWidgetItem>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QProgressBar>
@@ -31,7 +29,6 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QThread>
@@ -244,41 +241,21 @@ QWidget *SettingsDialog::buildEnginePage() {
     outer->setSpacing(12);
 
     auto *top = new QHBoxLayout;
-    top->addWidget(heading(tr("Engines")));
+    top->addWidget(heading(tr("Engine")));
     top->addStretch();
     m_checkUpdatesButton = new QPushButton(tr("Check Engine Updates"));
     m_checkUpdatesButton->setObjectName("yumuBtnSecondary");
     m_checkUpdatesButton->setCursor(Qt::PointingHandCursor);
     top->addWidget(m_checkUpdatesButton);
     outer->addLayout(top);
-    outer->addWidget(muted(tr("Manage local transcription engines, runtimes and models. Each engine can use multiple models independently.")));
+    outer->addWidget(muted(tr("One local runtime for every transcription model. Install it once; models are managed on the Transcription page.")));
 
-    auto *split = new QSplitter(Qt::Horizontal);
-    split->setHandleWidth(8);
-
-    auto *engineSide = new QFrame;
-    engineSide->setObjectName("engineChooser");
-    engineSide->setMinimumWidth(190);
-    engineSide->setMaximumWidth(245);
-    auto *sideLayout = new QVBoxLayout(engineSide);
-    sideLayout->setContentsMargins(12, 12, 12, 12);
-    sideLayout->setSpacing(8);
-    sideLayout->addWidget(new QLabel(tr("Local Engines")));
-    m_engineList = new QListWidget;
-    m_engineList->setObjectName("engineList");
-    m_engineList->setSpacing(3);
-    for (const auto &engine : LocalModelManager::engines()) {
+    for (const auto &engine : LocalModelManager::engines())
         m_engineInfo.insert(engine.id, engine);
-        auto *item = new QListWidgetItem(engine.name, m_engineList);
-        item->setData(Qt::UserRole, engine.id);
-        item->setToolTip(engine.description);
-    }
-    sideLayout->addWidget(m_engineList, 1);
-    split->addWidget(engineSide);
 
-    auto *rightScroll = new QScrollArea;
-    rightScroll->setWidgetResizable(true);
-    rightScroll->setFrameShape(QFrame::NoFrame);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
     auto *content = new QWidget;
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(0, 0, 8, 0);
@@ -289,7 +266,7 @@ QWidget *SettingsDialog::buildEnginePage() {
     auto *headerLayout = new QVBoxLayout(engineHeader);
     headerLayout->setContentsMargins(18, 16, 18, 16);
     auto *titleRow = new QHBoxLayout;
-    m_engineTitle = heading(tr("whisper.cpp (built-in)"));
+    m_engineTitle = heading(tr("transcribe.cpp · CPU + Vulkan"));
     titleRow->addWidget(m_engineTitle);
     titleRow->addStretch();
     m_engineStatus = new QLabel(tr("Available"));
@@ -315,8 +292,8 @@ QWidget *SettingsDialog::buildEnginePage() {
     auto *backendCard = new QFrame;
     backendCard->setObjectName("statusCard");
     auto *backendLayout = new QVBoxLayout(backendCard);
-    backendLayout->addWidget(new QLabel(tr("Backend Variants")));
-    backendLayout->addWidget(muted(tr("Each variant installs independently; multiple variants can coexist and tasks run with isolated commands without blocking.")));
+    backendLayout->addWidget(new QLabel(tr("Runtime")));
+    backendLayout->addWidget(muted(tr("CPU and Vulkan share one hash-pinned installation. Models are downloaded separately.")));
     // 移除舊下拉（紅色圈），所有引擎統一以卡片列表展示（藍色圈）
     auto *variantsContainer = new QWidget;
     m_backendVariantsLayout = new QVBoxLayout(variantsContainer);
@@ -331,7 +308,7 @@ QWidget *SettingsDialog::buildEnginePage() {
     m_backendLog->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_backendLog->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     m_backendLog->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    m_backendLog->setPlaceholderText(tr("Install commands and progress appear here (isolated per engine; switching engines shows only that engine's log)."));
+    m_backendLog->setPlaceholderText(tr("Runtime installation commands and progress appear here."));
     backendLayout->addWidget(m_backendLog);
     layout->addWidget(backendCard);
 
@@ -340,126 +317,39 @@ QWidget *SettingsDialog::buildEnginePage() {
     auto *runtimeLayout = new QHBoxLayout(runtime);
     runtimeLayout->setContentsMargins(14, 10, 14, 10);
     runtimeLayout->addWidget(new QLabel(tr("⚡ Current Runtime")));
-    runtimeLayout->addWidget(new QLabel(tr("Pick the CPU, CUDA or Vulkan backend used for transcription")), 1);
+    runtimeLayout->addWidget(new QLabel(tr("Auto uses Vulkan when available and falls back to CPU")), 1);
     m_computeDevice = new QComboBox;
     m_computeDevice->addItem(tr("Auto"), "auto");
     m_computeDevice->addItem(tr("CPU"), "cpu");
-    m_computeDevice->addItem(tr("GPU / CUDA"), "cuda");
     m_computeDevice->addItem(tr("GPU / Vulkan"), "vulkan");
-    m_computeDevice->setToolTip(tr("Vulkan is provided by whisper.cpp/ggml; other local engines use CPU or CUDA."));
+    m_computeDevice->setToolTip(tr("transcribe.cpp uses Vulkan on AMD, Intel and NVIDIA GPUs, with CPU fallback."));
     m_computeDevice->setMaximumWidth(170);
-    m_precision = new QComboBox;
-    m_precision->addItem(tr("Auto (recommended)"), "auto");
-    m_precision->addItem("int8", "int8");
-    m_precision->addItem("float16", "float16");
-    m_precision->addItem("float32", "float32");
+    m_precision = new QComboBox(runtime);
+    m_precision->addItem(tr("Q8_0 model (fixed)"), "auto");
     m_precision->setMaximumWidth(150);
+    m_precision->setVisible(false);
     runtimeLayout->addWidget(m_computeDevice);
-    runtimeLayout->addWidget(m_precision);
     layout->addWidget(runtime);
 
-    auto *filterRow = new QHBoxLayout;
-    m_modelSearch = new QLineEdit;
-    m_modelSearch->setPlaceholderText(tr("Search model names or descriptions"));
-    m_onlyInstalled = new QCheckBox(tr("Show installed only"));
-    filterRow->addWidget(m_modelSearch, 1);
-    filterRow->addWidget(m_onlyInstalled);
-    layout->addLayout(filterRow);
-
-    auto *modelPathRow = new QHBoxLayout;
-    modelPathRow->addWidget(new QLabel(tr("Model Path")));
-    m_modelRoot = new QLineEdit;
-    m_modelRoot->setPlaceholderText(LocalModelManager::defaultRoot());
-    modelPathRow->addWidget(m_modelRoot, 1);
-    auto *openModels = new QPushButton(tr("Open folder"));
-    openModels->setObjectName("yumuBtnSecondary");
-    openModels->setCursor(Qt::PointingHandCursor);
-    connect(openModels, &QPushButton::clicked, this, [this] {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(m_modelRoot->text().trimmed()));
-    });
-    modelPathRow->addWidget(openModels);
-    m_modelStatus = new QLabel(tr("Ready"));
-    modelPathRow->addWidget(m_modelStatus);
-    m_cancelDownload = new QPushButton(tr("Cancel download"));
-    m_cancelDownload->setObjectName("yumuBtnSecondary");
-    m_cancelDownload->setCursor(Qt::PointingHandCursor);
-    m_cancelDownload->setVisible(false);
-    connect(m_cancelDownload, &QPushButton::clicked, this, [this] {
-        m_models->cancel();
-        m_downloadingId.clear();
-        m_cancelDownload->setVisible(false);
-        m_modelStatus->setText(tr("Cancelled"));
-        rebuildModelList();
-    });
-    modelPathRow->addWidget(m_cancelDownload);
-    layout->addLayout(modelPathRow);
-
-    auto *modelListFrame = new QFrame;
-    modelListFrame->setObjectName("modelListFrame");
-    m_modelListLayout = new QVBoxLayout(modelListFrame);
-    m_modelListLayout->setContentsMargins(12, 10, 12, 10);
-    m_modelListLayout->setSpacing(7);
-    layout->addWidget(modelListFrame);
-
     QVBoxLayout *advancedBody = nullptr;
-    auto *advanced = makeCard(tr("Advanced Settings"), tr("Engine paths and local runtime configuration."), &advancedBody);
-    m_cliPath = new QLineEdit;
-    m_cliPath->setPlaceholderText(tr("Portable bin\\whisper-cli.exe or system whisper-cli"));
-    advancedBody->addWidget(new QLabel(tr("whisper-cli.exe")));
-    advancedBody->addWidget(makePathRow(m_cliPath, tr("Select whisper-cli.exe"), true));
+    auto *advanced = makeCard(tr("Advanced Settings"), tr("Local runtime configuration."), &advancedBody);
+    // Retained as a hidden compatibility value; whisper-cli is no longer used.
+    m_cliPath = new QLineEdit(page);
+    m_cliPath->setVisible(false);
     m_runnerPath = new QLineEdit;
-    m_runnerPath->setPlaceholderText(tr("Portable runtime\\asr-venv\\Scripts\\python.exe"));
+    m_runnerPath->setPlaceholderText(tr("Private Python runtime (auto-filled by the installer)"));
     advancedBody->addWidget(new QLabel(tr("Local Engine Runner")));
     advancedBody->addWidget(makePathRow(m_runnerPath, tr("Select Python runner"), true));
-    m_modelPath = new QLineEdit;
-    m_modelPath->setPlaceholderText(tr("Whisper model file (can be filled from the model folder)"));
-    advancedBody->addWidget(new QLabel(tr("whisper.cpp Model File")));
-    advancedBody->addWidget(makePathRow(m_modelPath, tr("Select Whisper model"), false));
     layout->addWidget(advanced);
     layout->addStretch();
 
-    rightScroll->setWidget(content);
-    split->addWidget(rightScroll);
-    split->setStretchFactor(0, 0);
-    split->setStretchFactor(1, 1);
-    outer->addWidget(split, 1);
+    scroll->setWidget(content);
+    outer->addWidget(scroll, 1);
 
     m_engine = new QComboBox(page);
     for (const auto &engine : LocalModelManager::engines()) m_engine->addItem(engine.id);
     m_engine->setVisible(false);
-    m_model = new QComboBox(page);
-    m_model->setVisible(false);
-    m_downloadModel = new QPushButton(page);
-    m_downloadModel->setObjectName("yumuBtn");
-    m_downloadModel->setCursor(Qt::PointingHandCursor);
-    m_downloadModel->setVisible(false);
-    connect(m_engineList, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (row < 0 || !m_engineList->item(row)) return;
-        m_selectedEngine = m_engineList->item(row)->data(Qt::UserRole).toString();
-        m_engine->setCurrentText(m_selectedEngine);
-        // 方案 A：按引擎隔離命令行日誌，切換引擎時僅顯示該引擎的日誌
-        if (m_backendLog) {
-            m_backendLog->clear();
-            const QString engKey = m_selectedEngine.toLower();
-            if (m_backendLogBuffers.contains(engKey) && !m_backendLogBuffers[engKey].isEmpty()) {
-                m_backendLog->setPlainText(m_backendLogBuffers[engKey]);
-                QTextCursor c = m_backendLog->textCursor();
-                c.movePosition(QTextCursor::End);
-                m_backendLog->setTextCursor(c);
-            }
-        }
-        refreshEngineDetails();
-    });
-    // Search debounce: typing should not rebuild on every keystroke synchronously.
-    m_searchDebounce = new QTimer(this);
-    m_searchDebounce->setSingleShot(true);
-    m_searchDebounce->setInterval(120);
-    connect(m_searchDebounce, &QTimer::timeout, this, &SettingsDialog::rebuildModelList);
-    connect(m_modelSearch, &QLineEdit::textChanged, this, [this]{ if (m_searchDebounce) m_searchDebounce->start(); });
-    connect(m_onlyInstalled, &QCheckBox::toggled, this, &SettingsDialog::rebuildModelList);
-    connect(m_engine, &QComboBox::currentTextChanged, this, [this] { refreshModelChoices(); refreshLanguageChoices(); });
-    connect(m_model, &QComboBox::currentTextChanged, this, [this] { refreshModelChoices(); refreshLanguageChoices(); rebuildModelList(); });
-    connect(m_downloadModel, &QPushButton::clicked, this, &SettingsDialog::downloadSelectedModel);
+    m_selectedEngine = m_engine->count() > 0 ? m_engine->itemText(0) : QStringLiteral("transcribe.cpp");
     connect(m_checkUpdatesButton, &QPushButton::clicked, this, &SettingsDialog::checkEngineUpdates);
     // 舊下拉已移除，無需連接 m_installBackend
     // 舊全局 logLine/progress（無 engine 上下文）不再直接顯示，避免與按引擎隔離的日誌重複
@@ -489,9 +379,10 @@ QWidget *SettingsDialog::buildEnginePage() {
             // 後端版本卡牌啟用後，自動同步下方「目前執行環境」卡牌
             if (m_computeDevice) {
                 const QSignalBlocker blocker(m_computeDevice);
-                int idx = m_computeDevice->findData(variant);
+                int idx = m_computeDevice->findData(QStringLiteral("auto"));
                 if (idx >= 0) m_computeDevice->setCurrentIndex(idx);
             }
+            if (m_runnerPath) m_runnerPath->setText(BackendCatalog::pythonExecutable());
             const QString engKey = engine.toLower();
             QString &buf = m_backendLogBuffers[engKey];
             const QString doneLine = tr("Switched to %1 · %2").arg(engine, BackendCatalog::variantLabel(variant));
@@ -517,49 +408,6 @@ QWidget *SettingsDialog::buildEnginePage() {
         if (m_engineInfo.contains(m_selectedEngine))
             QDesktopServices::openUrl(m_engineInfo.value(m_selectedEngine).releaseUrl);
     });
-    connect(m_models, &LocalModelManager::progress, this,
-            [this](const QString &, const QString &id, qint64 got, qint64 total) {
-                m_modelStatus->setText(total > 0 ? tr("Downloading %1%").arg(got * 100 / total) : tr("Downloading"));
-                Q_UNUSED(id);
-            });
-    connect(m_models, &LocalModelManager::finished, this,
-            [this](const QString &, const QString &, bool ok, const QString &message) {
-                m_downloadingId.clear();
-                if (m_cancelDownload) m_cancelDownload->setVisible(false);
-                m_modelStatus->setText(ok ? tr("Installed") : message);
-                refreshModelChoices();
-                rebuildModelList();
-            });
-    // Import / delete run the GB-scale copy or directory removal on a worker
-    // thread (the import measured ~1.5 s of UI-thread blocking for a 600 MB
-    // model folder), so the outcome arrives as a signal instead of a return
-    // value.
-    connect(m_models, &LocalModelManager::importFinished, this,
-            [this](const QString &, const QString &, bool ok, const QString &message) {
-                if (!ok) {
-                    m_modelStatus->setText(tr("Import failed"));
-                    QMessageBox::warning(this, tr("Import failed"), message);
-                    return;
-                }
-                m_modelStatus->setText(tr("Installed"));
-                refreshModelChoices();
-                rebuildModelList();
-            });
-    connect(m_models, &LocalModelManager::removeFinished, this,
-            [this](const QString &, const QString &id, bool ok, const QString &message) {
-                if (!ok) {
-                    QMessageBox::warning(this, tr("Delete failed"), message);
-                    return;
-                }
-                if (m_selectedEngine.compare(m_activeEngine, Qt::CaseInsensitive) == 0
-                    && m_activeModelId == id) {
-                    m_activeEngine.clear();
-                    m_activeModelId.clear();
-                }
-                m_modelStatus->setText(tr("Model deleted"));
-                refreshModelChoices();
-                rebuildModelList();
-            });
     connect(m_models, &LocalModelManager::engineUpdateFinished, this,
             [this](const QString &engine, bool ok, const QString &, const QString &latest, bool update, const QString &message) {
                 if (m_pendingEngineChecks > 0 && --m_pendingEngineChecks == 0) {
@@ -840,7 +688,7 @@ QWidget *SettingsDialog::buildTranscriptionPage() {
     outer->setContentsMargins(28, 24, 28, 24);
     outer->setSpacing(16);
     outer->addWidget(heading(tr("Transcription")));
-    outer->addWidget(muted(tr("Controls how whisper.cpp and the local runner recognize audio.")));
+    outer->addWidget(muted(tr("Controls how the selected GGUF model recognizes audio.")));
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -851,7 +699,7 @@ QWidget *SettingsDialog::buildTranscriptionPage() {
     layout->setSpacing(14);
 
     QVBoxLayout *recognitionBody = nullptr;
-    auto *recognitionCard = makeCard(tr("Transcription"), tr("Controls how whisper.cpp and the local runner recognize audio."), &recognitionBody);
+    auto *recognitionCard = makeCard(tr("Transcription"), tr("Controls how the selected GGUF model recognizes audio."), &recognitionBody);
     auto *language = new QHBoxLayout;
     language->addWidget(new QLabel(tr("Recognition Language")));
     m_language = new QComboBox;
@@ -871,13 +719,144 @@ QWidget *SettingsDialog::buildTranscriptionPage() {
     m_threads->setRange(1, qMax(1, QThread::idealThreadCount()));
     threads->addWidget(m_threads);
     recognitionBody->addLayout(threads);
-    m_translate = new QCheckBox(tr("Translate to English (Whisper built-in)"));
+    m_translate = new QCheckBox(tr("Translate to English (supported models)"));
     recognitionBody->addWidget(m_translate);
     m_useGlossary = new QCheckBox(tr("Use Creator Glossary"));
-    m_useGlossary->setToolTip(tr("Apply the creator glossary to every transcription. Hotwords are injected via natural-sentence --prompt (whisper.cpp), hotwords (faster-whisper), SeACo bias + Nano LLM prompt (FunASR/Fun-ASR-Nano), Aho-Corasick (Parakeet) and prompt (Qwen3-ASR); FireRedASR uses post-processing only. Large glossaries are auto-filtered via lightweight H-PRM."));
+    m_useGlossary->setToolTip(tr("Apply the creator glossary to every transcription. Terms are passed as context prompt or vocabulary when the selected model supports them, then applied as post-processing text. Large glossaries are auto-filtered via lightweight H-PRM."));
     recognitionBody->addWidget(m_useGlossary);
+    m_autoRefine = new QCheckBox(tr("高精度模式（轉寫後自動精修可疑字幕）"));
+    m_autoRefine->setToolTip(tr("只把低信心、過短或重複的字幕送到已設定的 AI 校正服務；未設定服務時自動略過。"));
+    recognitionBody->addWidget(m_autoRefine);
     layout->addWidget(recognitionCard);
+
+    auto *modelsCard = new QFrame;
+    modelsCard->setObjectName("statusCard");
+    auto *modelsLayout = new QVBoxLayout(modelsCard);
+    modelsLayout->setContentsMargins(14, 12, 14, 12);
+    modelsLayout->setSpacing(8);
+    modelsLayout->addWidget(new QLabel(tr("Models")));
+    modelsLayout->addWidget(muted(tr("Choose a language to narrow the model list, then download or use a compatible model.")));
+
+    auto *modelFilterRow = new QHBoxLayout;
+    modelFilterRow->addWidget(new QLabel(tr("Model Language")));
+    m_modelLanguageFilter = new QComboBox;
+    m_modelLanguageFilter->setObjectName("modelLanguageFilter");
+    m_modelLanguageFilter->setMinimumWidth(180);
+    m_modelLanguageFilter->addItem(tr("All languages"), "all");
+    for (const QString &code : LocalModelManager::allLanguageCodes())
+        m_modelLanguageFilter->addItem(
+            tr(LocalModelManager::languageDisplayName(code).toUtf8().constData()), code);
+    modelFilterRow->addWidget(m_modelLanguageFilter);
+    m_modelSearch = new QLineEdit;
+    m_modelSearch->setPlaceholderText(tr("Search model names or descriptions"));
+    modelFilterRow->addWidget(m_modelSearch, 1);
+    m_onlyInstalled = new QCheckBox(tr("Show installed only"));
+    modelFilterRow->addWidget(m_onlyInstalled);
+    modelsLayout->addLayout(modelFilterRow);
+
+    auto *modelPathRow = new QHBoxLayout;
+    modelPathRow->addWidget(new QLabel(tr("Model Path")));
+    m_modelRoot = new QLineEdit;
+    m_modelRoot->setPlaceholderText(LocalModelManager::defaultRoot());
+    modelPathRow->addWidget(m_modelRoot, 1);
+    auto *openModels = new QPushButton(tr("Open folder"));
+    openModels->setObjectName("yumuBtnSecondary");
+    openModels->setCursor(Qt::PointingHandCursor);
+    connect(openModels, &QPushButton::clicked, this, [this] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_modelRoot->text().trimmed()));
+    });
+    modelPathRow->addWidget(openModels);
+    m_modelStatus = new QLabel(tr("Ready"));
+    modelPathRow->addWidget(m_modelStatus);
+    m_cancelDownload = new QPushButton(tr("Cancel download"));
+    m_cancelDownload->setObjectName("yumuBtnSecondary");
+    m_cancelDownload->setCursor(Qt::PointingHandCursor);
+    m_cancelDownload->setVisible(false);
+    connect(m_cancelDownload, &QPushButton::clicked, this, [this] {
+        m_models->cancel();
+        m_downloadingId.clear();
+        m_cancelDownload->setVisible(false);
+        m_modelStatus->setText(tr("Cancelled"));
+        rebuildModelList();
+    });
+    modelPathRow->addWidget(m_cancelDownload);
+    modelsLayout->addLayout(modelPathRow);
+
+    auto *modelListFrame = new QFrame;
+    modelListFrame->setObjectName("modelListFrame");
+    m_modelListLayout = new QVBoxLayout(modelListFrame);
+    m_modelListLayout->setContentsMargins(12, 10, 12, 10);
+    m_modelListLayout->setSpacing(7);
+    modelsLayout->addWidget(modelListFrame);
+    layout->addWidget(modelsCard);
     layout->addStretch();
+
+    m_modelPath = new QLineEdit(page);
+    m_modelPath->setVisible(false);
+    m_model = new QComboBox(page);
+    m_model->setVisible(false);
+    m_downloadModel = new QPushButton(page);
+    m_downloadModel->setObjectName("yumuBtn");
+    m_downloadModel->setCursor(Qt::PointingHandCursor);
+    m_downloadModel->setVisible(false);
+
+    // Search debounce: typing should not rebuild on every keystroke synchronously.
+    m_searchDebounce = new QTimer(this);
+    m_searchDebounce->setSingleShot(true);
+    m_searchDebounce->setInterval(120);
+    connect(m_searchDebounce, &QTimer::timeout, this, &SettingsDialog::rebuildModelList);
+    connect(m_modelSearch, &QLineEdit::textChanged, this, [this]{ if (m_searchDebounce) m_searchDebounce->start(); });
+    connect(m_onlyInstalled, &QCheckBox::toggled, this, &SettingsDialog::rebuildModelList);
+    connect(m_modelLanguageFilter, &QComboBox::currentIndexChanged, this, [this] {
+        rebuildModelList();
+        if (m_modelStatus) {
+            const QString code = m_modelLanguageFilter->currentData().toString();
+            m_modelStatus->setText(code == "all"
+                ? tr("Showing models for all languages")
+                : tr("Showing models for %1").arg(tr(LocalModelManager::languageDisplayName(code).toUtf8().constData())));
+        }
+    });
+    connect(m_model, &QComboBox::currentTextChanged, this, [this] { refreshModelChoices(); refreshLanguageChoices(); rebuildModelList(); });
+    connect(m_downloadModel, &QPushButton::clicked, this, &SettingsDialog::downloadSelectedModel);
+
+    connect(m_models, &LocalModelManager::progress, this,
+            [this](const QString &, const QString &id, qint64 got, qint64 total) {
+                m_modelStatus->setText(total > 0 ? tr("Downloading %1%").arg(got * 100 / total) : tr("Downloading"));
+                Q_UNUSED(id);
+            });
+    connect(m_models, &LocalModelManager::finished, this,
+            [this](const QString &, const QString &, bool ok, const QString &message) {
+                m_downloadingId.clear();
+                if (m_cancelDownload) m_cancelDownload->setVisible(false);
+                m_modelStatus->setText(ok ? tr("Installed") : message);
+                refreshModelChoices();
+                rebuildModelList();
+            });
+    connect(m_models, &LocalModelManager::importFinished, this,
+            [this](const QString &, const QString &, bool ok, const QString &message) {
+                if (!ok) {
+                    m_modelStatus->setText(tr("Import failed"));
+                    QMessageBox::warning(this, tr("Import failed"), message);
+                    return;
+                }
+                m_modelStatus->setText(tr("Installed"));
+                refreshModelChoices();
+                rebuildModelList();
+            });
+    connect(m_models, &LocalModelManager::removeFinished, this,
+            [this](const QString &, const QString &id, bool ok, const QString &message) {
+                if (!ok) {
+                    QMessageBox::warning(this, tr("Delete failed"), message);
+                    return;
+                }
+                if (m_activeModelId == id) {
+                    m_activeEngine.clear();
+                    m_activeModelId.clear();
+                }
+                m_modelStatus->setText(tr("Model deleted."));
+                refreshModelChoices();
+                rebuildModelList();
+            });
 
     scroll->setWidget(content);
     outer->addWidget(scroll, 1);
@@ -1086,10 +1065,10 @@ QWidget *SettingsDialog::buildAboutPage() {
     aboutBody->addWidget(versionLabel);
     aboutBody->addSpacing(4);
     aboutBody->addWidget(muted(tr("<b>Yumu Studio v%1</b><br>Windows native subtitle workstation - Qt 6 Widgets (C++17)").arg(QStringLiteral(APP_VERSION))));
-    aboutBody->addWidget(muted(tr("An integrated tool for local audio/video transcription, subtitle editing and final export, built for creators. Six engines x 13 variants are provisioned on demand via the in-app Engine Center -- no prebuilt whisper.cpp required at build time.")));
-    aboutBody->addWidget(muted(tr("<b>Highlights (from README v2.0)</b><br>- 6 engines x 13 variants: whisper.cpp {cpu,vulkan,cuda}, faster-whisper {cpu,cuda}, FunASR {cpu,cuda}, Parakeet / Qwen3-ASR / FireRedASR {ONNX cpu,cuda}<br>- New-style workspace: top bar + nav rail + card-based center; hardware (QVideoWidget) and CPU (QVideoSink) preview paths with 360-1024p low-res and 15/24/30 fps throttling<br>- True waveform timeline with adaptive ruler, pixel-accurate magnetic snapping and 1x-64x zoom; draggable subtitle blocks with safe frames<br>- Creator tools: glossary (JSON, hotword/prompt injection), smart segmentation (refine) and cut-detection magnetic alignment<br>- Export: SRT / VTT / TXT, MP4 burn-in and ProRes 4444 transparent MOV (CRF 18 slow / 23 medium / 28 fast) with bilingual toggle")));
+    aboutBody->addWidget(muted(tr("An integrated tool for local audio/video transcription, subtitle editing and final export, built for creators. One transcribe.cpp runtime covers all 17 Hex GGUF models, downloaded on demand from the in-app Engine Center.")));
+    aboutBody->addWidget(muted(tr("<b>Highlights</b><br>- One transcribe.cpp runtime (CPU + Vulkan) for Parakeet, Whisper, Qwen3-ASR, SenseVoice, Cohere, Nemotron, GigaAM and Granite GGUF models<br>- New-style workspace: top bar + nav rail + card-based center; hardware (QVideoWidget) and CPU (QVideoSink) preview paths with 360-1024p low-res and 15/24/30 fps throttling<br>- True waveform timeline with adaptive ruler, pixel-accurate magnetic snapping and 1x-64x zoom; draggable subtitle blocks with safe frames<br>- Creator tools: glossary (JSON, hotword/prompt injection), smart segmentation (refine) and cut-detection magnetic alignment<br>- Export: SRT / VTT / TXT, MP4 burn-in and ProRes 4444 transparent MOV (CRF 18 slow / 23 medium / 28 fast) with bilingual toggle")));
     aboutBody->addWidget(muted(tr("Shortcuts: Ctrl+G transcribe | Ctrl+T translate | Ctrl+E export | Ctrl+Shift+E advanced export | Ctrl+Z / Ctrl+Shift+Z undo/redo")));
-    aboutBody->addWidget(muted(tr("Dependencies: Qt 6 - whisper.cpp - FFmpeg - sherpa-onnx - CTranslate2 - FunASR - Vulkan SDK (optional)<br>License: GPL-3.0 - Portable mode via portable.flag - API keys encrypted with DPAPI")));
+    aboutBody->addWidget(muted(tr("Dependencies: Qt 6 - transcribe.cpp - FFmpeg - Python runtime (private)<br>License: GPL-3.0 - Portable mode via portable.flag - API keys encrypted with DPAPI")));
     aboutBody->addSpacing(6);
     aboutBody->addWidget(muted(tr("See Releases for the latest portable package (YumuStudio_Portable.zip). For build instructions see docs/BUILD_FROM_SOURCE.md and docs/MAKE_PORTABLE.md.")));
     layout->addWidget(aboutCard);
@@ -1160,6 +1139,7 @@ void SettingsDialog::loadFromConfig() {
     m_threads->setValue(cfg.whisper.threads > 0 ? cfg.whisper.threads : 4);
     m_translate->setChecked(cfg.whisper.translate);
     m_useGlossary->setChecked(cfg.whisper.useGlossary);
+    m_autoRefine->setChecked(cfg.whisper.autoRefine);
     syncPreviewControls();
     m_backend->setCurrentIndex(static_cast<int>(cfg.translation.backend));
     m_apiKey->setText(cfg.translation.apiKey);
@@ -1176,21 +1156,29 @@ void SettingsDialog::loadFromConfig() {
     m_correctionBatchSize->setValue(qBound(1, cfg.correction.batchSize, 100));
     m_correctionInstruction->setText(cfg.correction.customInstruction);
 
-    m_selectedEngine = cfg.whisper.engine.isEmpty() ? "whisper.cpp" : cfg.whisper.engine;
+    m_selectedEngine = LocalModelManager::engines().isEmpty()
+        ? QStringLiteral("transcribe.cpp") : LocalModelManager::engines().first().id;
     m_activeEngine = m_selectedEngine;
-    m_activeModelId = cfg.whisper.modelId;
-    m_engine->setCurrentText(m_selectedEngine);
-    for (int row = 0; row < m_engineList->count(); ++row) {
-        if (m_engineList->item(row)->data(Qt::UserRole).toString() == m_selectedEngine) {
-            m_engineList->setCurrentRow(row);
-            break;
-        }
+    bool modelFound = false;
+    LocalModelSpec activeSpec = LocalModelManager::find(cfg.whisper.modelId, &modelFound);
+    if (!modelFound) {
+        activeSpec = LocalModelManager::find("whisper_large_v3_turbo", &modelFound);
+        if (!modelFound && !LocalModelManager::catalog().isEmpty())
+            activeSpec = LocalModelManager::catalog().first();
     }
+    m_activeModelId = activeSpec.id;
+    if (m_modelLanguageFilter) {
+        const QString savedLanguage = cfg.whisper.language.trimmed().toLower();
+        const int filterIndex = savedLanguage != "auto"
+            ? m_modelLanguageFilter->findData(savedLanguage)
+            : m_modelLanguageFilter->findData(QStringLiteral("all"));
+        m_modelLanguageFilter->setCurrentIndex(filterIndex >= 0 ? filterIndex : 0);
+    }
+    m_engine->setCurrentText(m_selectedEngine);
     refreshModelChoices();
-    const int modelIndex = m_model->findData(cfg.whisper.modelId);
+    const int modelIndex = m_model->findData(m_activeModelId);
     if (modelIndex >= 0) m_model->setCurrentIndex(modelIndex);
     refreshLanguageChoices();
-    m_language->setCurrentIndex(qMax(0, m_language->findData(cfg.whisper.language.isEmpty() ? "auto" : cfg.whisper.language)));
     emit m_backend->currentIndexChanged(m_backend->currentIndex());
 }
 
@@ -1223,10 +1211,8 @@ void SettingsDialog::saveAndAccept() {
     cfg.whisper.cliPath = cfg.paths.whisperCliPath;
     cfg.whisper.runnerPath = cfg.paths.runnerPath;
     for (const auto &spec : LocalModelManager::catalog()) {
-        if (spec.engine.compare(cfg.whisper.engine, Qt::CaseInsensitive) == 0 && spec.id == cfg.whisper.modelId) {
-            const QString modelRoot = LocalModelManager::modelDir(spec.engine, spec.id, cfg.paths.modelRoot);
-            const QString marker = spec.requiredFiles.isEmpty() ? spec.archiveName : spec.requiredFiles.first();
-            cfg.whisper.modelPath = QDir(modelRoot).filePath(marker);
+        if (spec.id == cfg.whisper.modelId) {
+            cfg.whisper.modelPath = LocalModelManager::modelPath(spec, cfg.paths.modelRoot);
             break;
         }
     }
@@ -1238,22 +1224,25 @@ void SettingsDialog::saveAndAccept() {
 
 AppPaths SettingsDialog::paths() const {
     return {m_ffmpegPath->text().trimmed(), m_cliPath->text().trimmed(), m_modelPath->text().trimmed(),
-            m_modelRoot->text().trimmed(), m_runnerPath->text().trimmed()};
+            m_modelRoot->text().trimmed(), m_runnerPath->text().trimmed(),
+            AppConfig::instance().paths.engineRoot};
 }
 
 WhisperParams SettingsDialog::whisperParams() const {
     WhisperParams params;
-    params.engine = m_activeEngine.isEmpty() ? m_engine->currentText().trimmed() : m_activeEngine;
+    params.engine = QStringLiteral("transcribe.cpp");
     params.modelId = m_activeModelId.isEmpty() ? m_model->currentData().toString() : m_activeModelId;
     params.modelPath = m_modelPath->text().trimmed();
     params.cliPath = m_cliPath->text().trimmed();
     params.runnerPath = m_runnerPath->text().trimmed();
     params.language = m_language->currentData().toString();
     params.computeDevice = m_computeDevice->currentData().toString();
-    params.precision = m_precision->currentData().toString();
+    params.precision = QStringLiteral("auto");
     params.threads = m_threads->value();
     params.translate = m_translate->isChecked();
     params.useGlossary = m_useGlossary->isChecked();
+    params.autoRefine = m_autoRefine->isChecked();
+    params.customPrompt = AppConfig::instance().whisper.customPrompt;
     return params;
 }
 
@@ -1282,47 +1271,38 @@ CorrectionParams SettingsDialog::correctionParams() const {
 
 void SettingsDialog::refreshModelChoices() {
     if (!m_model || !m_engine) return;
-    const QString engine = m_selectedEngine.isEmpty() ? m_engine->currentText() : m_selectedEngine;
-    const QString wanted = engine.compare(m_activeEngine, Qt::CaseInsensitive) == 0 && !m_activeModelId.isEmpty()
-        ? m_activeModelId
-        : m_model->currentData().toString();
+    const QString wanted = !m_activeModelId.isEmpty()
+        ? m_activeModelId : m_model->currentData().toString();
     m_model->blockSignals(true);
     m_model->clear();
-    for (const auto &spec : LocalModelManager::catalog()) {
-        if (spec.engine.compare(engine, Qt::CaseInsensitive) == 0)
-            m_model->addItem(spec.name + " (" + spec.id + ")", spec.id);
-    }
+    for (const auto &spec : LocalModelManager::catalog())
+        m_model->addItem(spec.name + " (" + spec.id + ")", spec.id);
     const int index = m_model->findData(wanted);
     m_model->setCurrentIndex(index >= 0 ? index : 0);
     m_model->blockSignals(false);
-    for (const auto &spec : LocalModelManager::catalog()) {
-        if (spec.engine.compare(engine, Qt::CaseInsensitive) == 0 && spec.id == m_model->currentData().toString()) {
-            const bool ready = LocalModelManager::isInstalled(spec, m_modelRoot->text().trimmed());
-            m_modelStatus->setText(ready ? tr("Installed") : (spec.files.isEmpty() ? tr("Folder import required") : tr("Not downloaded")));
-            m_downloadModel->setEnabled(!ready && !spec.files.isEmpty());
-            if (spec.engine.compare("whisper.cpp", Qt::CaseInsensitive) == 0 && !spec.requiredFiles.isEmpty()) {
-                const QString modelFile = QDir(LocalModelManager::modelDir(spec.engine, spec.id, m_modelRoot->text().trimmed())).filePath(spec.requiredFiles.first());
-                if (ready || m_modelPath->text().trimmed().isEmpty()) m_modelPath->setText(modelFile);
-            }
-            return;
-        }
-    }
+    bool found = false;
+    const LocalModelSpec spec = LocalModelManager::find(m_model->currentData().toString(), &found);
+    if (!found) return;
+    const bool ready = LocalModelManager::isInstalled(spec, m_modelRoot->text().trimmed());
+    m_modelStatus->setText(ready ? tr("Installed") : tr("Not downloaded"));
+    m_downloadModel->setEnabled(!ready);
+    m_modelPath->setText(LocalModelManager::modelPath(spec, m_modelRoot->text().trimmed()));
 }
 
 void SettingsDialog::refreshLanguageChoices() {
     if (!m_language || !m_engine || !m_model) return;
-    const QString engine = m_selectedEngine.isEmpty() ? m_engine->currentText() : m_selectedEngine;
-    const QString wanted = m_language->currentData().toString().isEmpty()
-        ? AppConfig::instance().whisper.language
-        : m_language->currentData().toString();
+    bool found = false;
+    const LocalModelSpec spec = LocalModelManager::find(m_model->currentData().toString(), &found);
+    if (!found) return;
+    const QString wanted = LocalModelManager::resolveLanguage(
+        spec, m_language->currentData().toString().isEmpty()
+                  ? AppConfig::instance().whisper.language
+                  : m_language->currentData().toString());
     const QSignalBlocker blocker(m_language);
     m_language->clear();
-    m_language->addItem(tr(LocalModelManager::languageDisplayName("auto").toUtf8().constData()), "auto");
-    for (const auto &code : LocalModelManager::supportedLanguageCodes(engine, m_model->currentData().toString())) {
-        if (code == "auto") continue;
+    for (const auto &code : LocalModelManager::supportedLanguageCodes(spec.engine, spec.id))
         m_language->addItem(tr(LocalModelManager::languageDisplayName(code).toUtf8().constData()), code);
-    }
-    const int index = m_language->findData(wanted.isEmpty() ? "auto" : wanted);
+    const int index = m_language->findData(wanted);
     m_language->setCurrentIndex(index >= 0 ? index : 0);
 }
 
@@ -1330,10 +1310,6 @@ void SettingsDialog::downloadSelectedModel() {
     const QString engine = m_selectedEngine.isEmpty() ? m_engine->currentText() : m_selectedEngine;
     for (const auto &spec : LocalModelManager::catalog()) {
         if (spec.engine.compare(engine, Qt::CaseInsensitive) == 0 && spec.id == m_model->currentData().toString()) {
-            if (spec.files.isEmpty()) {
-                importModelFolder(spec);
-                return;
-            }
             m_downloadingId = spec.id;
             m_modelStatus->setText(tr("Preparing download..."));
             if (m_cancelDownload) m_cancelDownload->setVisible(true);
@@ -1432,9 +1408,10 @@ void SettingsDialog::refreshBackendChoices(){
                     BackendCatalog::activateVariant(spec.engineId, spec.variantId);
                     if (m_computeDevice) {
                         const QSignalBlocker blocker(m_computeDevice);
-                        int idx = m_computeDevice->findData(spec.variantId);
+                        int idx = m_computeDevice->findData(QStringLiteral("auto"));
                         if (idx >= 0) m_computeDevice->setCurrentIndex(idx);
                     }
+                    if (m_runnerPath) m_runnerPath->setText(BackendCatalog::pythonExecutable());
                     refreshBackendChoices();
                     refreshEngineDetails();
                     return;
@@ -1455,10 +1432,8 @@ void SettingsDialog::refreshEngineDetails() {
     const auto info = m_engineInfo.value(m_selectedEngine);
     m_engineTitle->setText(tr(info.name.toUtf8().constData()));
     m_engineDescription->setText(tr(info.description.toUtf8().constData()));
-    const bool available = m_selectedEngine == "whisper.cpp"
-        ? (!m_cliPath->text().trimmed().isEmpty() || QFileInfo::exists(QDir(AppConfig::portableRoot()).filePath("bin/whisper-cli.exe")))
-        : QFileInfo::exists(m_runnerPath->text().trimmed());
-    m_engineStatus->setText(available ? tr("Available") : tr("Not configured"));
+    const bool available = BackendCatalog::isInstalled("transcribe.cpp", "auto");
+    m_engineStatus->setText(available ? tr("Installed") : tr("Not installed"));
     m_engineStatus->setProperty("ready", available);
     m_engineStatus->update();
     // Defer polish so engine list switching stays instant (style recalc with
@@ -1472,7 +1447,9 @@ void SettingsDialog::refreshEngineDetails() {
             guard->update();
         });
     }
-    m_engineVersion->setText(tr("Installed version: %1").arg(info.installedVersion));
+    const QString installedVersion = BackendCatalog::installedVersion("transcribe.cpp", "auto");
+    m_engineVersion->setText(tr("Installed version: %1")
+        .arg(installedVersion.isEmpty() ? tr("Not installed") : installedVersion));
     if (m_latestEngineVersions.contains(m_selectedEngine)) {
         const QString latest = m_latestEngineVersions.value(m_selectedEngine);
         if (m_engineUpdates.value(m_selectedEngine, false)) {
@@ -1499,11 +1476,14 @@ void SettingsDialog::rebuildModelList() {
         delete item;
     }
     const QString query = m_modelSearch->text().trimmed();
+    const QString languageFilter = m_modelLanguageFilter
+        ? m_modelLanguageFilter->currentData().toString() : QStringLiteral("all");
     const bool activeEngine = m_selectedEngine.compare(m_activeEngine, Qt::CaseInsensitive) == 0;
     const QString activeId = activeEngine ? m_activeModelId : QString();
     QString lastCategory;
     for (const auto &spec : LocalModelManager::catalog()) {
         if (spec.engine.compare(m_selectedEngine, Qt::CaseInsensitive) != 0) continue;
+        if (languageFilter != "all" && !LocalModelManager::supportsLanguage(spec, languageFilter)) continue;
         if (!query.isEmpty() && !spec.name.contains(query, Qt::CaseInsensitive) && !spec.description.contains(query, Qt::CaseInsensitive)) continue;
         const bool installed = LocalModelManager::isInstalled(spec, m_modelRoot->text().trimmed());
         if (m_onlyInstalled->isChecked() && !installed) continue;
@@ -1565,7 +1545,7 @@ void SettingsDialog::rebuildModelList() {
             grid->addWidget(tags, 1, 0, 1, 2);
         }
         auto *actions = new QHBoxLayout;
-        const bool canDownload = !installed && !spec.files.isEmpty();
+        const bool canDownload = !installed;
         const bool active = installed && activeId == spec.id;
         auto *primary = new QPushButton(installed
             ? (active ? tr("Current") : tr("Use"))
@@ -1583,6 +1563,12 @@ void SettingsDialog::rebuildModelList() {
                 }
                 refreshModelChoices();
                 refreshLanguageChoices();
+                const QString chosenLanguage = m_modelLanguageFilter
+                    ? m_modelLanguageFilter->currentData().toString() : QStringLiteral("all");
+                if (chosenLanguage != "all" && m_language) {
+                    const int languageIndex = m_language->findData(chosenLanguage);
+                    if (languageIndex >= 0) m_language->setCurrentIndex(languageIndex);
+                }
                 rebuildModelList();
             } else if (canDownload) {
                 if (index >= 0) {
@@ -1598,7 +1584,7 @@ void SettingsDialog::rebuildModelList() {
         // 保留 Import Folder 入口：可下載模型亦同時提供匯入按鈕，供微調模型使用
         if (!installed && canDownload) {
             auto *importBtn = new QPushButton(tr("Import from folder"));
-            importBtn->setToolTip(tr("Import a fine-tuned model folder"));
+            importBtn->setToolTip(tr("Import the catalog GGUF model from a local folder"));
             connect(importBtn, &QPushButton::clicked, this, [this, spec] {
                 importModelFolder(spec);
             });

@@ -1,5 +1,6 @@
 #include "glossarycard.h"
 #include "glossary.h"
+#include "uitheme.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -19,9 +20,9 @@ GlossaryCard::GlossaryCard(QWidget *parent) : QWidget(parent) {
     m_title = new QLabel(tr("專屬詞庫"), this);
     m_title->setObjectName(QStringLiteral("yumuCardTitle"));
     root->addWidget(m_title);
-    m_hint = new QLabel(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 whisper.cpp / faster-whisper 的提示詞。"), this);
+    m_hint = new QLabel(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 transcribe.cpp 模型的提示詞或熱詞。"), this);
     m_hint->setWordWrap(true);
-    m_hint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_hint->setStyleSheet(QStringLiteral("color:%1; font-size:8pt; background:transparent;").arg(UiTheme::hex(UiTheme::textMuted())));
     root->addWidget(m_hint);
 
     m_table = new QTableWidget(0, 2, this);
@@ -56,7 +57,7 @@ GlossaryCard::GlossaryCard(QWidget *parent) : QWidget(parent) {
 
 void GlossaryCard::retranslateUi() {
     if (m_title) m_title->setText(tr("專屬詞庫"));
-    if (m_hint) m_hint->setText(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 whisper.cpp / faster-whisper 的提示詞。"));
+    if (m_hint) m_hint->setText(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 transcribe.cpp 模型的提示詞或熱詞。"));
     if (m_table) m_table->setHorizontalHeaderLabels({tr("辨識到的詞"), tr("正確用詞")});
     if (m_addBtn) m_addBtn->setText(tr("新增"));
     if (m_delBtn) m_delBtn->setText(tr("刪除"));
