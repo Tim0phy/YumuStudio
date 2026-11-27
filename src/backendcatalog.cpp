@@ -1,4 +1,5 @@
 #include "backendcatalog.h"
+
 #include "appconfig.h"
 
 #include <QCoreApplication>
@@ -6,61 +7,63 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 
 namespace {
 
-constexpr auto kTranscribeEngine = "transcribe.cpp";
-constexpr auto kTranscribeVariant = "auto";
-constexpr auto kTranscribeVersion = "0.4.2";
+const QString kEngineId = QStringLiteral("transcribe.cpp");
 
-constexpr auto kApiWheel =
-    "https://files.pythonhosted.org/packages/b3/fa/"
-    "7bbe86d8d8ce396943615dfb649dbcc524442141241854ab7e904358cb15/"
-    "transcribe_cpp-0.4.2-py3-none-any.whl";
-constexpr auto kNativeWheel =
-    "https://files.pythonhosted.org/packages/64/fe/"
-    "1c76d4afdc60e993db819c89af80719f0fb654180286581f6c6ccb287235/"
-    "transcribe_cpp_native-0.4.2-py3-none-win_amd64.whl";
+BackendSpec standardSpec()
+{
+    BackendSpec spec;
+    spec.variantId = QStringLiteral("standard");
+    spec.name = QObject::tr("transcribe.cpp · CPU + Vulkan");
+    spec.description = QObject::tr("Official package for CPU and Vulkan GPUs. Automatically uses a supported GPU and falls back to CPU.");
+    spec.sizeHint = QObject::tr("~18 MB");
+    spec.requirementNote = QObject::tr("No extra runtime. Vulkan falls back to CPU when no driver is available.");
+    spec.releaseRepo = QStringLiteral("handy-computer/transcribe.cpp");
+    spec.assetPatterns = {QStringLiteral("^transcribe-native-.*windows-x86_64-cpu-vulkan\\.tar\\.gz$")};
+    spec.fallbackAssets = {
+        {QStringLiteral("transcribe-native-0.5.1-windows-x86_64-cpu-vulkan.tar.gz"),
+         QStringLiteral("https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.1/transcribe-native-0.5.1-windows-x86_64-cpu-vulkan.tar.gz"),
+         QStringLiteral("166c38a7f65bed1ee2d6e7b688e7e99da3092469e185ecb1edd618231164bf86"),
+         17824610}
+    };
+    return spec;
+}
+
+BackendSpec cudaSpec()
+{
+    BackendSpec spec;
+    spec.variantId = QStringLiteral("cuda");
+    spec.name = QObject::tr("transcribe.cpp · NVIDIA CUDA");
+    spec.description = QObject::tr("Official CUDA package with the required runtime libraries for supported NVIDIA GPUs.");
+    spec.sizeHint = QObject::tr("~250 MB");
+    spec.requirementNote = QObject::tr("Requires an NVIDIA GPU and a CUDA 12-capable driver.");
+    spec.releaseRepo = QStringLiteral("handy-computer/transcribe.cpp");
+    spec.assetPatterns = {QStringLiteral("^transcribe-native-.*windows-x86_64-cuda\\.tar\\.gz$")};
+    spec.fallbackAssets = {
+        {QStringLiteral("transcribe-native-0.5.1-windows-x86_64-cuda.tar.gz"),
+         QStringLiteral("https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.1/transcribe-native-0.5.1-windows-x86_64-cuda.tar.gz"),
+         QStringLiteral("e931527458896eeae44c04101c92d9fe87afac3b64902a0640fbbdec7a2dac9e"),
+         260344455}
+    };
+    return spec;
+}
 
 } // namespace
 
 QList<BackendSpec> BackendCatalog::all()
 {
-    BackendSpec spec;
-    spec.engineId = QString::fromLatin1(kTranscribeEngine);
-    spec.variantId = QString::fromLatin1(kTranscribeVariant);
-    spec.name = QObject::tr("transcribe.cpp · CPU + Vulkan");
-    spec.description = QObject::tr("單一本地推理引擎，支援 Whisper、Parakeet、Qwen3-ASR、SenseVoice、Cohere 等 17 個 GGUF 模型；自動選用 Vulkan，沒有可用 GPU 時回到 CPU。");
-    spec.sizeHint = QObject::tr("約 18 MB（另需共享 Python）");
-    spec.requirementNote = QObject::tr("所有模型共用；NVIDIA、AMD、Intel GPU 均透過 Vulkan。");
-    spec.version = QString::fromLatin1(kTranscribeVersion);
-    spec.pipPackages = {QString::fromLatin1(kApiWheel), QString::fromLatin1(kNativeWheel)};
-    spec.pipPackageHashes = {
-        {QString::fromLatin1(kApiWheel),
-         QStringLiteral("dbbdef5febf1f786730ef1bb038f732cd2264b544aa1177ff335ef061741bb2e")},
-        {QString::fromLatin1(kNativeWheel),
-         QStringLiteral("64bc2f383b27fdd3a31e84232df4ecfe063bfd08879a17f13136b7a27c1903d2")}
-    };
-    return {spec};
+    return {standardSpec(), cudaSpec()};
 }
 
-QList<BackendSpec> BackendCatalog::forEngine(const QString &engineId)
-{
-    QList<BackendSpec> specs;
-    for (const BackendSpec &spec : all())
-        if (spec.engineId.compare(engineId, Qt::CaseInsensitive) == 0) specs << spec;
-    return specs;
-}
-
-BackendSpec BackendCatalog::find(const QString &engineId, const QString &variantId, bool *found)
+BackendSpec BackendCatalog::find(const QString &variantId, bool *found)
 {
     for (const BackendSpec &spec : all()) {
-        if (spec.engineId.compare(engineId, Qt::CaseInsensitive) == 0
-            && spec.variantId.compare(variantId, Qt::CaseInsensitive) == 0) {
+        if (spec.variantId.compare(variantId, Qt::CaseInsensitive) == 0) {
             if (found) *found = true;
             return spec;
         }
@@ -69,10 +72,32 @@ BackendSpec BackendCatalog::find(const QString &engineId, const QString &variant
     return {};
 }
 
+QString BackendCatalog::runnerExecutable()
+{
+    const QString configured = AppConfig::instance().paths.transcribeCliPath.trimmed();
+    if (!configured.isEmpty() && QFileInfo(configured).isFile()) return QDir::cleanPath(configured);
+    const QString appDir = QCoreApplication::applicationDirPath();
+    for (const QString &candidate : {QDir(appDir).filePath(QStringLiteral("yumu-transcribe.exe")),
+                                     QDir(appDir).filePath(QStringLiteral("bin/yumu-transcribe.exe"))}) {
+        if (QFileInfo(candidate).isFile()) return QDir::cleanPath(candidate);
+    }
+    return {};
+}
+
 QString BackendCatalog::variantLabel(const QString &variantId)
 {
-    if (variantId == QLatin1String(kTranscribeVariant)) return QObject::tr("CPU + Vulkan（自動）");
-    return variantId;
+    bool found = false;
+    const BackendSpec spec = find(variantId, &found);
+    return found ? spec.name : variantId;
+}
+
+BackendAsset BackendCatalog::fallbackAssetNamed(const QString &fileName)
+{
+    for (const BackendSpec &spec : all()) {
+        for (const BackendAsset &asset : spec.fallbackAssets)
+            if (asset.name == fileName) return asset;
+    }
+    return {};
 }
 
 QString BackendCatalog::installRoot()
@@ -80,105 +105,139 @@ QString BackendCatalog::installRoot()
     const QString configured = AppConfig::instance().paths.engineRoot.trimmed();
     if (!configured.isEmpty()) return configured;
     if (AppConfig::isPortableMode())
-        return QDir(AppConfig::portableRoot()).filePath("engines");
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-        .filePath("engines");
+        return QDir(AppConfig::portableRoot()).filePath(QStringLiteral("engines"));
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+        .filePath(QStringLiteral("engines"));
 }
 
-QString BackendCatalog::variantDir(const QString &engineId, const QString &variantId)
+QString BackendCatalog::variantDir(const QString &variantId)
 {
-    const QString folder = QString(engineId).replace(' ', '-').toLower();
-    return QDir(installRoot()).filePath(folder + "/" + variantId.toLower());
+    return QDir(installRoot()).filePath(kEngineId + QLatin1Char('/') + variantId);
 }
 
-QString BackendCatalog::manifestPath(const QString &engineId, const QString &variantId)
+QString BackendCatalog::runtimeDirectory(const QString &variantId)
 {
-    return QDir(variantDir(engineId, variantId)).filePath("install.json");
+    const QString stored = readManifest(variantId).value(QStringLiteral("runtimeDir")).toString();
+    if (stored.isEmpty()) return variantDir(variantId);
+    if (QFileInfo(stored).isAbsolute()) return QDir::cleanPath(stored);
+    return QDir::cleanPath(QDir(variantDir(variantId)).filePath(stored));
 }
 
-QString BackendCatalog::pythonRoot()
+QString BackendCatalog::manifestPath(const QString &variantId)
 {
-    return QDir(installRoot()).filePath("python");
+    return QDir(variantDir(variantId)).filePath(QStringLiteral("install.json"));
 }
 
-QString BackendCatalog::pythonExecutable()
+QJsonObject BackendCatalog::readManifest(const QString &variantId)
 {
-    const QString exe = QDir(pythonRoot()).filePath("python.exe");
-    return QFileInfo::exists(exe) ? exe : QString();
-}
-
-QString BackendCatalog::pythonSitePackages()
-{
-    return QDir(pythonRoot()).filePath("Lib/site-packages");
-}
-
-bool BackendCatalog::isPythonRuntimeReady()
-{
-    return !pythonExecutable().isEmpty() && QFileInfo::exists(pythonSitePackages());
-}
-
-QJsonObject BackendCatalog::readManifest(const QString &engineId, const QString &variantId)
-{
-    QFile file(manifestPath(engineId, variantId));
+    QFile file(manifestPath(variantId));
     if (!file.open(QIODevice::ReadOnly)) return {};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
-    return document.isObject() ? document.object() : QJsonObject();
+    return QJsonDocument::fromJson(file.readAll()).object();
 }
 
-bool BackendCatalog::writeManifest(const QString &engineId, const QString &variantId,
-                                   const QJsonObject &manifest)
+bool BackendCatalog::writeManifest(const QString &variantId, const QJsonObject &manifest)
 {
-    const QString path = manifestPath(engineId, variantId);
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile file(path);
+    QDir().mkpath(variantDir(variantId));
+    QFile file(manifestPath(variantId));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
     file.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
-    return true;
+    return file.error() == QFileDevice::NoError;
 }
 
-bool BackendCatalog::isInstalled(const QString &engineId, const QString &variantId)
+bool BackendCatalog::isInstalled(const QString &variantId)
 {
-    const QJsonObject manifest = readManifest(engineId, variantId);
-    if (manifest.isEmpty() || !manifest.value("complete").toBool()) return false;
-    if (!isPythonRuntimeReady()) return false;
-    // The manifest alone survives a manually damaged site-packages tree. The
-    // API package is the cheap proof that the shared runtime is still present;
-    // the installer's final import probe proves it can actually load.
-    return QFileInfo::exists(QDir(pythonSitePackages()).filePath("transcribe_cpp/__init__.py"));
+    const QJsonObject manifest = readManifest(variantId);
+    return manifest.value(QStringLiteral("complete")).toBool()
+        && !executable(variantId).isEmpty() && !runnerExecutable().isEmpty();
 }
 
-bool BackendCatalog::activateVariant(const QString &engineId, const QString &variantId)
+QStringList BackendCatalog::installedVariants()
 {
-    if (!isInstalled(engineId, variantId)) return false;
-    const QString python = pythonExecutable();
-    if (python.isEmpty()) return false;
+    QStringList result;
+    for (const BackendSpec &spec : all())
+        if (isInstalled(spec.variantId)) result << spec.variantId;
+    return result;
+}
 
-    AppConfig &config = AppConfig::instance();
+bool BackendCatalog::activateVariant(const QString &variantId)
+{
+    bool found = false;
+    find(variantId, &found);
+    if (!found || !isInstalled(variantId)) return false;
+    const QString cli = runnerExecutable();
+    if (cli.isEmpty()) return false;
+    auto &config = AppConfig::instance();
     config.paths.engineRoot = installRoot();
-    config.paths.runnerPath = python;
-    config.whisper.engine = engineId;
-    config.whisper.runnerPath = python;
-    config.whisper.computeDevice = QStringLiteral("auto");
-    config.whisper.precision = QStringLiteral("auto");
+    config.paths.transcribeCliPath = cli;
+    config.transcription.computeDevice = variantId == QLatin1String("cuda")
+        ? QStringLiteral("cuda") : QStringLiteral("auto");
     config.save();
     return true;
 }
 
-QString BackendCatalog::installedVersion(const QString &engineId, const QString &variantId)
+QString BackendCatalog::installedVersion(const QString &variantId)
 {
-    return readManifest(engineId, variantId).value("version").toString();
+    return readManifest(variantId).value(QStringLiteral("version")).toString();
+}
+
+QString BackendCatalog::executable(const QString &variantId)
+{
+    bool found = false;
+    find(variantId, &found);
+    if (!found) return {};
+    const QString stored = readManifest(variantId).value(QStringLiteral("library")).toString();
+    if (!stored.isEmpty()) {
+        const QString library = QFileInfo(stored).isAbsolute()
+            ? stored : QDir(variantDir(variantId)).filePath(stored);
+        if (QFileInfo(library).isFile()) return QDir::cleanPath(library);
+    }
+    const QString dll = QDir(variantDir(variantId)).filePath(QStringLiteral("transcribe.dll"));
+    return QFileInfo(dll).isFile() ? QDir::cleanPath(dll) : QString();
+}
+
+QStringList BackendCatalog::variantsByPreference(const QString &computeBackend)
+{
+    QStringList result;
+    if (computeBackend.compare(QLatin1String("cuda"), Qt::CaseInsensitive) == 0) {
+        result << QStringLiteral("cuda") << QStringLiteral("standard");
+    } else {
+        result << QStringLiteral("standard") << QStringLiteral("cuda");
+    }
+    return result;
+}
+
+QString BackendCatalog::resolveCli(const QString &computeBackend, QString *usedVariant)
+{
+    const QString runner = runnerExecutable();
+    if (runner.isEmpty()) {
+        if (usedVariant) usedVariant->clear();
+        return {};
+    }
+    for (const QString &variant : variantsByPreference(computeBackend)) {
+        if (!isInstalled(variant)) continue;
+        if (usedVariant) *usedVariant = variant;
+        return runner;
+    }
+    if (usedVariant) usedVariant->clear();
+    return {};
 }
 
 void BackendCatalog::applyProcessEnvironment(QProcess &process)
 {
-    QStringList extra;
-    extra << QDir::toNativeSeparators(pythonRoot());
-    extra << QDir::toNativeSeparators(QDir(pythonRoot()).filePath("Scripts"));
-    extra.removeDuplicates();
-
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    const QString existing = env.value("PATH");
-    env.insert("PATH", existing + (existing.isEmpty() ? QString() : QLatin1String(";"))
-                           + extra.join(QLatin1String(";")));
+    QProcessEnvironment env = process.processEnvironment();
+    if (env.isEmpty()) env = QProcessEnvironment::systemEnvironment();
+    QStringList paths;
+    for (const QString &variant : installedVariants()) {
+        const QString dir = runtimeDirectory(variant);
+        if (QFileInfo(dir).isDir()) paths << dir;
+        const QString binDir = QDir(dir).filePath(QStringLiteral("bin"));
+        if (QFileInfo(binDir).isDir()) paths << binDir;
+    }
+    paths.removeDuplicates();
+    if (!paths.isEmpty()) {
+        const QString oldPath = env.value(QStringLiteral("PATH"));
+        env.insert(QStringLiteral("PATH"), paths.join(QLatin1Char(';'))
+                   + (oldPath.isEmpty() ? QString() : QLatin1Char(';') + oldPath));
+    }
     process.setProcessEnvironment(env);
 }

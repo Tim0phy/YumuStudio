@@ -53,6 +53,14 @@ void SubtitleModel::appendEntry(const SubtitleEntry &e) {
     emit entriesChanged();
 }
 
+void SubtitleModel::appendEntries(const QList<SubtitleEntry> &entries) {
+    if (entries.isEmpty()) return;
+    m_entries.reserve(m_entries.size() + entries.size());
+    for (const SubtitleEntry &entry : entries) m_entries.append(entry);
+    reIndex();
+    emit entriesChanged();
+}
+
 void SubtitleModel::setEntries(const QList<SubtitleEntry> &entries) {
     recordHistory();
     m_entries = entries;

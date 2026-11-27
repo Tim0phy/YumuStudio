@@ -60,7 +60,6 @@ inline bool isSafeMediaInputPath(const QString &path) {
 // Verified redirect targets (2026-09):
 //   github.com/.../releases/download/...  -> release-assets.githubusercontent.com
 //   huggingface.co/.../resolve/main/...   -> us.aws.cdn.hf.co (region-scoped)
-//   modelscope.cn/.../resolve/master/...  -> cdn-lfs-*.modelscope.cn (region-scoped)
 // Keep these in sync with the real chain; do not assume the origin host is
 // the last hop.
 inline QStringList allowedDownloadHosts() {
@@ -73,17 +72,8 @@ inline QStringList allowedDownloadHosts() {
         QStringLiteral("cdn-lfs.huggingface.co"),
         QStringLiteral("cdn-lfs-us-1.huggingface.co"),
         QStringLiteral("cdn-lfs-eu-1.huggingface.co"),
-        QStringLiteral("modelscope.cn"),
-        QStringLiteral("www.modelscope.cn"),
-        // ModelScope LFS/CDN tier. The cdn-lfs-* subdomains are region-scoped,
-        // so match the whole family with a wildcard rather than one hard-coded region.
-        QStringLiteral("*.modelscope.cn"),
         QStringLiteral("github.com"),
         QStringLiteral("www.github.com"),
-        // GitHub's raw file-content host; used to serve commit-addressed,
-        // immutable copies of scripts whose rolling "latest" endpoints rotate
-        // content (e.g. pypa/get-pip). Same trust family and TLS as github.com.
-        QStringLiteral("raw.githubusercontent.com"),
         // GitHub release-asset download tiers. GitHub has migrated release
         // downloads across several host names over time and still serves them
         // from more than one; a variant installed without these fails on the
@@ -92,13 +82,6 @@ inline QStringList allowedDownloadHosts() {
         QStringLiteral("github-releases.githubusercontent.com"),
         QStringLiteral("release-assets.githubusercontent.com"),
         QStringLiteral("github-production-release-asset-2e65be.s3.amazonaws.com"),
-        QStringLiteral("download.pytorch.org"),
-        QStringLiteral("bootstrap.pypa.io"),
-        QStringLiteral("www.python.org"),
-        QStringLiteral("python.org"),
-        QStringLiteral("files.pythonhosted.org"),
-        QStringLiteral("pypi.org"),
-        QStringLiteral("www.pypi.org"),
     };
 }
 

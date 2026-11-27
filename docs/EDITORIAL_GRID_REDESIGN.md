@@ -1,4 +1,8 @@
-# Yumu Studio — Editorial Grid / Magazine Redesign (v2.0)
+# Yumu Studio — Editorial Grid / Magazine Redesign (historical)
+
+> Historical design note. The current interface direction is
+> [`APPLE_DESIGN.md`](APPLE_DESIGN.md); the Editorial mockup is no longer the
+> runtime UI specification.
 
 > 從零開始、以印刷雜誌為隱喻的桌面轉寫工作室。12 欄瑞士網格、油墨／紙張＋點綴粉、零圓角髮絲線。
 

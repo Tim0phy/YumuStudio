@@ -174,7 +174,7 @@ void SimpleExportDialog::buildUI() {
         m_qualityCombo = new QComboBox(card);
         m_qualityCombo->addItem(tr("High quality"), 0);
         m_qualityCombo->addItem(tr("Standard"), 1);
-        m_qualityCombo->addItem(tr("Smooth"), 2);
+        m_qualityCombo->addItem(tr("Fast encode"), 2);
         m_qualityCombo->setCurrentIndex(1);
         m_qualityCombo->setFixedWidth(120);
         qRow->addWidget(qLabel);

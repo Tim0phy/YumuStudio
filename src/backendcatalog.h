@@ -1,51 +1,56 @@
 #pragma once
+
 #include <QJsonObject>
-#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
 
 class QProcess;
 
-// One installable runtime. Yumu ships a single transcribe.cpp build (CPU +
-// Vulkan); every supported model is a separately downloaded GGUF file.
+struct BackendAsset {
+    QString name;
+    QString url;
+    QString sha256;
+    qint64 size = -1;
+};
+
 struct BackendSpec {
-    QString engineId;
-    QString variantId;
+    QString variantId;       // standard | cuda
     QString name;
     QString description;
     QString sizeHint;
     QString requirementNote;
-    QString version;
-
-    // Direct, hash-pinned wheels installed into the shared private Python.
-    QStringList pipPackages;
-    QHash<QString, QString> pipPackageHashes;
+    QString releaseRepo;
+    QStringList assetPatterns;
+    QList<BackendAsset> fallbackAssets;
 };
 
+// The app ships no native engine binary. There are two official transcribe.cpp
+// packages: a CPU+Vulkan build and a CUDA build. Backend = how the loaded model
+// runs; variant = which package is installed.
 class BackendCatalog {
 public:
     static QList<BackendSpec> all();
-    static QList<BackendSpec> forEngine(const QString &engineId);
-    static BackendSpec find(const QString &engineId, const QString &variantId, bool *found = nullptr);
+    static BackendSpec find(const QString &variantId, bool *found = nullptr);
     static QString variantLabel(const QString &variantId);
+    static BackendAsset fallbackAssetNamed(const QString &fileName);
 
-    // Layout ------------------------------------------------------------------
     static QString installRoot();
-    static QString variantDir(const QString &engineId, const QString &variantId);
-    static QString manifestPath(const QString &engineId, const QString &variantId);
-    static QString pythonRoot();
-    static QString pythonExecutable();
-    static QString pythonSitePackages();
-    static bool isPythonRuntimeReady();
+    static QString variantDir(const QString &variantId);
+    static QString runtimeDirectory(const QString &variantId);
+    static QString manifestPath(const QString &variantId);
+    static QJsonObject readManifest(const QString &variantId);
+    static bool writeManifest(const QString &variantId, const QJsonObject &manifest);
+    static bool isInstalled(const QString &variantId);
+    static QStringList installedVariants();
+    static bool activateVariant(const QString &variantId);
+    static QString installedVersion(const QString &variantId);
+    static QString executable(const QString &variantId);
+    static QString runnerExecutable();
 
-    // Install state -----------------------------------------------------------
-    static QJsonObject readManifest(const QString &engineId, const QString &variantId);
-    static bool writeManifest(const QString &engineId, const QString &variantId, const QJsonObject &manifest);
-    static bool isInstalled(const QString &engineId, const QString &variantId);
-    static bool activateVariant(const QString &engineId, const QString &variantId);
-    static QString installedVersion(const QString &engineId, const QString &variantId);
-
-    // Runtime -----------------------------------------------------------------
+    // Resolves the CLI for a requested compute backend. "cuda" prefers the CUDA
+    // package, everything else prefers the combined CPU+Vulkan package.
+    static QString resolveCli(const QString &computeBackend, QString *usedVariant = nullptr);
+    static QStringList variantsByPreference(const QString &computeBackend);
     static void applyProcessEnvironment(QProcess &process);
 };

@@ -345,7 +345,7 @@ void WaveformWidget::paintEvent(QPaintEvent *) {
 
         // Library ledger blocks — cream / amber active
         const bool active = (i == m_dragRow) || (i == m_selectedRow);
-        QColor baseFill = UiTheme::isDark() ? QColor(38,38,40) : QColor(255,253,240);
+        QColor baseFill = UiTheme::panelHover();
         baseFill.setAlpha(active ? 0 : 212);
         QColor amberFill = UiTheme::accent(); amberFill.setAlpha(210);
         QColor fill;
@@ -353,7 +353,7 @@ void WaveformWidget::paintEvent(QPaintEvent *) {
         else if (i == m_selectedRow) fill = amberFill;
         else fill = baseFill;
         QColor borderCol = active ? UiTheme::accent() : UiTheme::borderSoft();
-        if (!active && UiTheme::isDark()) borderCol = QColor(46,46,50);
+        if (!active) borderCol = UiTheme::border();
         p.fillRect(x1, trackY, x2-x1, trackH, fill);
         p.setPen(borderCol);
         p.drawRect(x1, trackY, x2-x1, trackH);

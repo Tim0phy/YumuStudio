@@ -5,13 +5,17 @@
 #include <QElapsedTimer>
 #include "subtitlemodel.h"
 
+class QLabel;
 class QPushButton;
+class QStackedWidget;
 
 class SubtitleEditor : public QWidget {
     Q_OBJECT
 public:
     explicit SubtitleEditor(QWidget *parent = nullptr);
     void setModel(SubtitleModel *model);
+    static QString msToDisplay(qint64 ms);
+    static qint64 displayToMs(const QString &s, bool *ok = nullptr);
 
 public slots:
     void highlightAtMs(qint64 posMs);
@@ -46,6 +50,10 @@ private:
 
     SubtitleModel  *m_model   = nullptr;
     QTableWidget   *m_table   = nullptr;
+    QStackedWidget *m_stack   = nullptr;
+    QWidget        *m_emptyPage = nullptr;
+    QLabel         *m_emptyTitle = nullptr;
+    QLabel         *m_emptyHint = nullptr;
     bool            m_updating= false;
 
     // Button bar (kept for retranslation on live language switch)
@@ -59,9 +67,6 @@ private:
     QPushButton    *m_searchBtn = nullptr;
     QPushButton    *m_replaceBtn = nullptr;
     QPushButton    *m_correctBtn = nullptr;
-
-    static QString msToDisplay(qint64 ms);
-    static qint64  displayToMs(const QString &s);
 
     QElapsedTimer m_highlightGate;
 };

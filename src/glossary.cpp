@@ -1,6 +1,7 @@
 #include "glossary.h"
 #include "appconfig.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -136,11 +137,13 @@ QString Glossary::hotwordPromptNatural(const QList<GlossaryEntry> &entries, int 
     // 中文語境句式，英文詞亦可共存
     const QString joined = terms.join(QStringLiteral("、"));
     // 控制長度：粗略按字符估算 token（中文 1 字 ~1.5 token，英文 1 詞 ~1.3 token），超長時再截斷
-    QString prompt = QStringLiteral("這段音訊涉及以下專有名詞與關鍵術語，請保持拼寫一致：%1。").arg(joined);
+    // Glossary is not a QObject; translate explicitly against the shared Runtime context.
+    const QString tpl = QCoreApplication::translate("Runtime", "這段音訊涉及以下專有名詞與關鍵術語，請保持拼寫一致：%1。");
+    QString prompt = tpl.arg(joined);
     // 若仍過長（>800 字符 ≈ 500 tokens），進一步截斷至 20 詞
     if (prompt.size() > 800 && terms.size() > 20) {
         const QStringList shortTerms = preferredTerms(entries, 20);
-        prompt = QStringLiteral("這段音訊涉及以下專有名詞與關鍵術語，請保持拼寫一致：%1。").arg(shortTerms.join(QStringLiteral("、")));
+        prompt = tpl.arg(shortTerms.join(QStringLiteral("、")));
     }
     return prompt;
 }

@@ -3,6 +3,7 @@
 #include <QList>
 #include <QString>
 #include <QColor>
+#include <QMetaType>
 
 struct SubtitleEntry {
     int     index   = 0;
@@ -14,6 +15,7 @@ struct SubtitleEntry {
     // means unknown (imported SRT, models without confidence). Never exported.
     float   confidence = -1.0f;
 };
+Q_DECLARE_METATYPE(SubtitleEntry)
 
 struct SubtitleStyle {
     QString fontFamily      = "Arial";
@@ -54,6 +56,7 @@ public:
     const SubtitleStyle &style() const { return m_style; }
 
     void appendEntry(const SubtitleEntry &e);
+    void appendEntries(const QList<SubtitleEntry> &entries);
     void setEntries(const QList<SubtitleEntry> &entries);
     void removeEntry(int row);
     void removeEntries(const QList<int> &rows);

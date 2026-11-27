@@ -1,17 +1,25 @@
 #pragma once
 #include <QString>
 #include <QSettings>
-#include "whisperengine.h"
 #include "translationengine.h"
 #include "subtitlecorrectionengine.h"
 
 struct AppPaths {
     QString ffmpegPath;
-    QString whisperCliPath;
-    QString modelPath;
+    QString transcribeCliPath;
     QString modelRoot;
-    QString runnerPath;
     QString engineRoot;
+};
+
+struct TranscriptionSettings {
+    QString modelId;
+    QString modelPath;
+    QString language = QStringLiteral("auto");
+    QString computeDevice = QStringLiteral("auto");
+    int threads = 0;
+    bool translate = false;
+    bool useGlossary = true;
+    QString customPrompt;
 };
 
 struct PreviewParams {
@@ -66,7 +74,7 @@ public:
     SystemParams      system;
     WorkspaceParams   workspace;
     PreviewParams     preview;
-    WhisperParams     whisper;
+    TranscriptionSettings transcription;
     TranslationParams translation;
     CorrectionParams  correction;
     AppUpdateParams   update;

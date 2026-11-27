@@ -16,7 +16,7 @@ public:
     static bool save(const QList<GlossaryEntry> &entries);
 
     static QString applyToText(const QList<GlossaryEntry> &entries, const QString &text);
-    // 自然句提示詞（whisper initial_prompt 專用，稀有詞置尾，適合 224 token 限制）
+    // 自然句詞彙提示（稀有詞置尾，供支援 prompt 的模型使用）
     static QString hotwordPromptNatural(const QList<GlossaryEntry> &entries, int maxTerms = 50);
     static QStringList preferredTerms(const QList<GlossaryEntry> &entries, int maxTerms = 50);
     // 輕量 H-PRM：大詞庫時按長度/中文優先做 top-N 截斷，保留可擴充為拼音相似度檢索
