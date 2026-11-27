@@ -2,5 +2,8 @@
     <qresource prefix="/">
         <file>app.ico</file>
         <file>theme.qss</file>
+        <file>icons/check.svg</file>
+        <file>icons/chevron-down.svg</file>
+        <file alias="catalog/transcribe-catalog.db">../assets/transcribe-catalog.db</file>
     </qresource>
 </RCC>

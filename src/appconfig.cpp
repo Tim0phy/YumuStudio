@@ -103,39 +103,48 @@ void AppConfig::load() {
     s->beginGroup("Paths");
     const QString portableBin = QDir(portableRoot()).filePath("bin");
     const QString portableFfmpeg = QDir(portableBin).filePath("ffmpeg.exe");
-    const QString portableCli = QDir(portableBin).filePath("whisper-cli.exe");
+    const QString portableCli = QDir(portableBin).filePath("yumu-transcribe.exe");
     const QString configuredFfmpeg = s->value("ffmpeg", "").toString();
-    const QString configuredCli = s->value("whisperCli", "").toString();
-    paths.ffmpegPath     = QFileInfo::exists(portableFfmpeg) ? portableFfmpeg
-                         : (configuredFfmpeg.isEmpty() ? "ffmpeg" : configuredFfmpeg);
-    paths.whisperCliPath = QFileInfo::exists(portableCli) ? portableCli : configuredCli;
-    paths.modelPath      = s->value("model",      "").toString();
-    paths.modelRoot      = s->value("modelRoot", isPortableMode() ? QDir(portableRoot()).filePath("models") : "").toString();
-    const QString portablePython = QDir(portableRoot()).filePath("engines/python/python.exe");
-    const QString legacyPortablePython = QDir(portableRoot()).filePath("runtime/asr-venv/Scripts/python.exe");
-    const QString configuredRunner = s->value("runner", "").toString();
-    if (QFileInfo::exists(portablePython))
-        paths.runnerPath = portablePython;
-    else if (QFileInfo::exists(legacyPortablePython))
-        paths.runnerPath = legacyPortablePython;
-    else
-        paths.runnerPath = configuredRunner;
-    paths.engineRoot     = s->value("engineRoot", "").toString();
+    const QString configuredCli = s->value("transcribeCli", "").toString();
+    paths.ffmpegPath = QFileInfo::exists(portableFfmpeg) ? portableFfmpeg
+        : (configuredFfmpeg.isEmpty() ? QStringLiteral("ffmpeg") : configuredFfmpeg);
+    paths.transcribeCliPath = QFileInfo::exists(portableCli) ? portableCli : configuredCli;
+    paths.modelRoot = s->value("modelRoot", isPortableMode()
+        ? QDir(portableRoot()).filePath("models") : QString()).toString();
+    paths.engineRoot = s->value("engineRoot", "").toString();
     s->endGroup();
 
     s->beginGroup("Whisper");
-    whisper.modelPath = paths.modelPath;
-    whisper.engine    = s->value("engine", "whisper.cpp").toString();
-    whisper.modelId   = s->value("modelId", "").toString();
-    whisper.cliPath   = paths.whisperCliPath;
-    whisper.runnerPath = paths.runnerPath;
-    whisper.language  = s->value("language",  "auto").toString();
-    whisper.computeDevice = s->value("computeDevice", "auto").toString();
-    whisper.precision = s->value("precision", "auto").toString();
-    whisper.threads   = s->value("threads",   4).toInt();
-    whisper.translate = s->value("translate", false).toBool();
-    whisper.useGlossary = s->value("useGlossary", true).toBool();
-    whisper.customPrompt = s->value("customPrompt", "").toString();
+    const QString legacyModelId = s->value("modelId", QString()).toString();
+    const QString legacyLanguage = s->value("language", QStringLiteral("auto")).toString();
+    const QString legacyDevice = s->value("computeDevice", QStringLiteral("auto")).toString();
+    const int legacyThreads = s->value("threads", 0).toInt();
+    const bool legacyTranslate = s->value("translate", false).toBool();
+    const bool legacyUseGlossary = s->value("useGlossary", true).toBool();
+    const QString legacyPrompt = s->value("customPrompt", QString()).toString();
+    s->endGroup();
+
+    QString legacyModelPath;
+    s->beginGroup("Paths");
+    legacyModelPath = s->value("model", QString()).toString();
+    s->endGroup();
+    if (legacyModelPath.isEmpty()) {
+        s->beginGroup("Whisper");
+        legacyModelPath = s->value("modelPath", QString()).toString();
+        s->endGroup();
+    }
+
+    s->beginGroup("Transcription");
+    transcription.modelId = s->value("modelId", legacyModelId).toString();
+    transcription.modelPath = s->value("modelPath", legacyModelPath).toString();
+    transcription.language = s->value("language", legacyLanguage).toString();
+    transcription.computeDevice = s->value("computeDevice", legacyDevice).toString();
+    transcription.threads = s->value("threads", legacyThreads).toInt();
+    transcription.translate = s->value("translate", legacyTranslate).toBool();
+    transcription.useGlossary = s->value("useGlossary", legacyUseGlossary).toBool();
+    transcription.customPrompt = s->value("customPrompt", legacyPrompt).toString();
+    if (transcription.computeDevice == QLatin1String("standard"))
+        transcription.computeDevice = QStringLiteral("auto");
     s->endGroup();
 
     s->beginGroup("Workspace");
@@ -227,29 +236,22 @@ void AppConfig::save() {
     s->setValue("mistakeThreshold", system.mistakeThreshold);
     s->endGroup();
 
-    paths.modelPath      = whisper.modelPath;
-    paths.whisperCliPath = whisper.cliPath;
-    paths.runnerPath     = whisper.runnerPath;
-
     s->beginGroup("Paths");
-    s->setValue("ffmpeg",     paths.ffmpegPath);
-    s->setValue("whisperCli", paths.whisperCliPath);
-    s->setValue("model",      paths.modelPath);
-    s->setValue("modelRoot",  paths.modelRoot);
-    s->setValue("runner",    paths.runnerPath);
+    s->setValue("ffmpeg", paths.ffmpegPath);
+    s->setValue("transcribeCli", paths.transcribeCliPath);
+    s->setValue("modelRoot", paths.modelRoot);
     s->setValue("engineRoot", paths.engineRoot);
     s->endGroup();
 
-    s->beginGroup("Whisper");
-    s->setValue("language",  whisper.language);
-    s->setValue("engine",    whisper.engine);
-    s->setValue("modelId",   whisper.modelId);
-    s->setValue("computeDevice", whisper.computeDevice);
-    s->setValue("precision", whisper.precision);
-    s->setValue("threads",   whisper.threads);
-    s->setValue("translate", whisper.translate);
-    s->setValue("useGlossary", whisper.useGlossary);
-    s->setValue("customPrompt", whisper.customPrompt);
+    s->beginGroup("Transcription");
+    s->setValue("modelId", transcription.modelId);
+    s->setValue("modelPath", transcription.modelPath);
+    s->setValue("language", transcription.language);
+    s->setValue("computeDevice", transcription.computeDevice);
+    s->setValue("threads", transcription.threads);
+    s->setValue("translate", transcription.translate);
+    s->setValue("useGlossary", transcription.useGlossary);
+    s->setValue("customPrompt", transcription.customPrompt);
     s->endGroup();
 
     s->beginGroup("Workspace");

@@ -15,9 +15,27 @@
 #include <QThread>
 #include <QTimer>
 #include <QEnterEvent>
-#include <atomic>
 #include "subtitlemodel.h"
 
+// VideoPreview — rewritten player widget.
+//
+// Design notes (vs. the previous implementation):
+//  * Software decode path: the QVideoSink frame is copied once, then toImage()
+//    + downscale happens on a worker thread. Only the latest frame is kept;
+//    stale results are discarded, so slow machines drop frames instead of
+//    accumulating lag. No per-frame format conversion — drawImage handles the
+//    decoded formats directly.
+//  * The subtitle/safe-frame overlay is rasterised ONCE into a cached QImage
+//    and only rebuilt when its content inputs change (subtitle text, style,
+//    selection, drag state, preset, video rect). Per-frame paint is two
+//    blits. Previously the overlay (QPainterPath text strokes etc.) was
+//    rebuilt on every paint.
+//  * Subtitle lookup is O(log n) (binary search, with an O(n) sortedness
+//    check once per entriesChanged) instead of a linear scan per paint /
+//    position change.
+//  * Hardware-decode path keeps the zero-copy QVideoWidget + top-level
+//    translucent overlay (only mechanism that composites above the native
+//    D3D surface on Windows).
 class VideoPreview : public QWidget {
     Q_OBJECT
 public:
@@ -49,6 +67,7 @@ public:
 
     void setHardwarePreview(bool enabled);
     bool isHardwarePreview() const { return m_hardwarePreview; }
+    void retranslateUi();
     QString hardwareDecoderName() const;
     QString hardwareStatusText() const;
     void renderHardwareOverlay(QPainter &p);
@@ -95,14 +114,23 @@ private slots:
     void onPlayerMediaStatusChanged(QMediaPlayer::MediaStatus status);
     void onVolumeSliderChanged(int value);
     void onMuteToggled();
+    void onFrameConverted(const QImage &image, quint64 serial, qint64 costMs);
 
 private:
+    // ── frame pipeline ────────────────────────────────────────────────────
+    void onSinkFrame(const QVideoFrame &frame);
+    void startFrameConversion(const QVideoFrame &frame);
+
+    // ── subtitle lookup ───────────────────────────────────────────────────
+    int  subtitleIndexAt(qint64 posMs) const;   // -1 when none; binary search
+    void noteEntriesChanged();                  // revalidate sortedness + caches
+
+    // ── helpers ───────────────────────────────────────────────────────────
     void applyPosition(qint64 posMs);
     void refreshChrome();
     QRect displayRect() const;
     QRect fittedVideoRect() const;
     void updateVideoWidgetGeometry();
-    void updateOverlayGeometry();
     void updateTopLevelOverlayGeometry();
     void applyHardwareMode();
     void applyHardwareDecodePreference();
@@ -121,7 +149,9 @@ private:
     bool applySnap(qreal &nx, qreal &ny);
     QRectF safeFrameSafeRect(const QRectF &area) const;
     void sliderSeekTo(qreal xInSlider);
+    void handleMediaMeta();
 
+    // ── overlay cache ─────────────────────────────────────────────────────
     struct BlockLayout {
         bool     valid = false;
         bool     hasTranslation = false;
@@ -139,24 +169,35 @@ private:
     BlockLayout subtitleBlockLayout() const;
     const BlockLayout &cachedBlockLayout() const;
     void invalidateLayoutCache();
+
+    // Paints safe-frame + subtitle + drag guides in *widget* coordinates.
+    // Shared by the SW cached image and the HW top-level overlay.
+    void paintOverlayContent(QPainter &p) const;
+    // Ensures m_overlayImage matches the current video rect / state.
+    const QImage &ensureOverlayImage(const QRect &videoRect);
+
     void drawOutlinedText(QPainter &p, const QString &txt, const QColor &fg,
                           const QPointF &centre, qreal fontPx, int outlinePx,
                           const QColor &outlineColor, bool bgBox, const QColor &bgColor) const;
     void paintSafeFrame(QPainter &p, const QRectF &area) const;
-    void paintOverlay(QPainter &p, const QRect &videoRect, const BlockLayout &bl) const;
 
     QMediaPlayer  *m_player  = nullptr;
     QAudioOutput  *m_audio   = nullptr;
     QVideoSink    *m_sink    = nullptr;
     QVideoWidget  *m_videoWidget = nullptr;
-    QWidget       *m_overlay = nullptr;
     QWidget       *m_topLevelOverlay = nullptr; // HW zero-copy subtitle overlay (top-level window)
-    QVideoFrame    m_currentFrame;
-    QImage         m_frameImage;
-    QElapsedTimer  m_convertGate;
-    QElapsedTimer  m_convertCost;
-    qint64         m_lastSubtitleKey = -1;
-    std::atomic<bool> m_convertBusy{false};
+    // (previously a child PreviewOverlay existed for SW mode; SW subtitles are
+    //  painted directly from paintEvent now, so it is gone.)
+    QImage         m_frameImage;                // converted frame ready to paint
+    QElapsedTimer  m_overlayGate;
+    quint64        m_frameSerial = 0;           // incremented per sink callback
+    quint64        m_shownSerial = 0;           // serial of m_frameImage
+    bool           m_convertBusy = false;       // one conversion in flight max
+    QVideoFrame    m_pendingFrame;              // newest frame awaiting conversion
+    bool           m_hasPendingFrame = false;
+    bool           m_adaptiveDrop = false;
+    int            m_decimCounter = 0;
+
     QSlider       *m_slider  = nullptr;
     QPushButton   *m_playBtn = nullptr;
     QLabel        *m_timeLabel = nullptr;
@@ -188,18 +229,27 @@ private:
     int            m_previewFpsCap = 24;
     bool           m_hardwarePreview = false;
     bool           m_hardwareDecodeActive = false;
-    bool           m_adaptiveDrop = false;
 
     QString        m_currentMediaPath;
     qint64         m_pendingSeekMs = -1;
     bool           m_pendingAutoPlay = false;
     bool           m_hardwareErrorNotified = false;
+    qint64         m_lastSubtitleKey = -2;      // -2 = never computed
+
+    // Entry sortedness cache; invalidated on entriesChanged.
+    mutable int    m_entriesSorted = -1;        // -1 unknown, 0 unsorted, 1 sorted
 
     mutable BlockLayout m_cachedLayout;
     mutable bool        m_layoutDirty = true;
     mutable QRect       m_lastVideoRect;
-    mutable qint64      m_lastLayoutKey = -2;
+    mutable qint64      m_lastLayoutKey = -3;
     mutable int         m_lastSelectedRow = -999;
+
+    // Rasterised subtitle/safe-frame overlay, rebuilt only when inputs change.
+    QImage         m_overlayImage;
+    bool           m_overlayDirty = true;
+    QSize          m_overlayImageLogicalSize;   // logical px of the cached image
+    qreal          m_overlayImageDpr = 1.0;
 
     bool           m_draggingSubtitle = false;
     QPointF        m_dragGrabNorm;
@@ -212,5 +262,4 @@ private:
     qreal          m_snapGuideY = 0.0;
 
     bool           m_sliderScrubbing = false;
-    QElapsedTimer  m_overlayGate;
 };

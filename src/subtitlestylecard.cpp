@@ -1,6 +1,7 @@
 #include "subtitlestylecard.h"
 #include "stylepreviewwidget.h"
 #include "appconfig.h"
+#include "uitheme.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -159,7 +160,7 @@ void SubtitleStyleCard::buildUI() {
     root->addWidget(canvas);
     m_canvasHint = new QLabel(tr("即時預覽 · 亦可喺影片畫面直接拖移字幕定位"), this);
     m_canvasHint->setWordWrap(true);
-    m_canvasHint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_canvasHint->setObjectName(QStringLiteral("secondaryText"));
     root->addWidget(m_canvasHint);
 
     auto *scroll = new QScrollArea(this);
@@ -250,7 +251,7 @@ void SubtitleStyleCard::buildUI() {
         tag->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         tag->setWordWrap(false);
         tag->setMinimumHeight(16);
-        tag->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+        tag->setObjectName(QStringLiteral("secondaryText"));
         card->addWidget(tag);
         m_presetTagLabels << tag;
         // QPushButton never auto-expands to its child layout: with empty text
@@ -272,7 +273,7 @@ void SubtitleStyleCard::buildUI() {
     minePageLay->setSpacing(6);
     m_mineHint = new QLabel(tr("微調後點「存為我的樣式」保存，匯出時都能快速選用"), minePage);
     m_mineHint->setWordWrap(true);
-    m_mineHint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_mineHint->setObjectName(QStringLiteral("secondaryText"));
     minePageLay->addWidget(m_mineHint);
     m_mineGridContainer = new QWidget(minePage);
     m_mineGridContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
@@ -377,7 +378,7 @@ void SubtitleStyleCard::buildUI() {
     lay->addWidget(groupCard(content, tr("位置"), &posBody, &m_posGroupTitle));
     m_posHint = new QLabel(tr("點選格子定位，亦可喺預覽畫面直接拖移"), content);
     m_posHint->setWordWrap(true);
-    m_posHint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_posHint->setObjectName(QStringLiteral("secondaryText"));
     posBody->addWidget(m_posHint);
     auto *posGrid = new QGridLayout;
     posGrid->setSpacing(6);
@@ -431,7 +432,7 @@ void SubtitleStyleCard::buildUI() {
     fxBody->addLayout(modeRow);
 
     auto *ocRow = new QHBoxLayout;
-    m_outlineColorLabel = new QLabel(tr("邊框顏色"), content);
+    m_outlineColorLabel = new QLabel(tr("描邊顏色"), content);
     ocRow->addWidget(m_outlineColorLabel, 1);
     m_outlineWidthLabel = new QLabel(tr("描邊粗細"), content);
     ocRow->addWidget(m_outlineWidthLabel);
@@ -557,7 +558,7 @@ void SubtitleStyleCard::retranslateUi() {
         m_bgCard->setText(tr("▦ 背景框"));
         m_bgCard->setToolTip(tr("文字帶底色色塊，畫面雜亂時更清晰"));
     }
-    if (m_outlineColorLabel) m_outlineColorLabel->setText(tr("邊框顏色"));
+    if (m_outlineColorLabel) m_outlineColorLabel->setText(tr("描邊顏色"));
     if (m_outlineWidthLabel) m_outlineWidthLabel->setText(tr("描邊粗細"));
     if (m_shadowTitleLabel) m_shadowTitleLabel->setText(tr("陰影"));
     if (m_shadowColorLabel) m_shadowColorLabel->setText(tr("陰影顏色"));
@@ -670,15 +671,18 @@ void SubtitleStyleCard::syncUi() {
     m_boldBtn->setChecked(m_style.bold);
     m_italicBtn->setChecked(m_style.italic);
     m_textHex->setText(colorHex(m_style.textColor));
-    m_textSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid #B9A8D8; border-radius:6px;").arg(colorHex(m_style.textColor)));
+    m_textSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid %2; border-radius:6px;")
+        .arg(colorHex(m_style.textColor), UiTheme::hex(UiTheme::border())));
     m_outlineHex->setText(colorHex(m_style.outlineColor));
-    m_outlineSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid #B9A8D8; border-radius:6px;").arg(colorHex(m_style.outlineColor)));
+    m_outlineSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid %2; border-radius:6px;")
+        .arg(colorHex(m_style.outlineColor), UiTheme::hex(UiTheme::border())));
     m_outlineSlider->setValue(qBound(0, m_style.outlineWidth, 8));
     m_outlineLabel->setText(QString::number(m_style.outlineWidth));
     m_shadowSlider->setValue(qBound(0, m_style.shadowWidth, 10));
     m_shadowLabel->setText(QString::number(m_style.shadowWidth));
     m_shadowHex->setText(colorHex(m_style.shadowColor));
-    m_shadowSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid #B9A8D8; border-radius:6px;").arg(colorHex(m_style.shadowColor)));
+    m_shadowSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid %2; border-radius:6px;")
+        .arg(colorHex(m_style.shadowColor), UiTheme::hex(UiTheme::border())));
     m_shadowAlphaSlider->setValue(qBound(0, m_style.shadowOpacity, 100));
     m_shadowAlphaLabel->setText(QString::number(m_style.shadowOpacity) + QStringLiteral("%"));
     m_outlineCard->setChecked(!m_style.showBg);
@@ -718,7 +722,7 @@ void SubtitleStyleCard::pickTextColor() {
 }
 
 void SubtitleStyleCard::pickOutlineColor() {
-    const QColor c = QColorDialog::getColor(m_style.outlineColor, this, tr("邊框顏色"));
+    const QColor c = QColorDialog::getColor(m_style.outlineColor, this, tr("描邊顏色"));
     if (!c.isValid()) return;
     m_style.outlineColor = c;
     syncUi();
@@ -852,7 +856,7 @@ void SubtitleStyleCard::refreshCustomList() {
         tagLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         tagLabel->setWordWrap(false);
         tagLabel->setMinimumHeight(16);
-        tagLabel->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+        tagLabel->setObjectName(QStringLiteral("secondaryText"));
         card->addWidget(tagLabel);
         m_customTagLabels << tagLabel;
         // QPushButton with empty text collapses without an explicit minimum

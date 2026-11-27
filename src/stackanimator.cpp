@@ -1,5 +1,6 @@
 #include "stackanimator.h"
 
+#include <QApplication>
 #include <QEasingCurve>
 #include <QPainter>
 #include <QPointer>
@@ -9,13 +10,27 @@
 #include <functional>
 #include <utility>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace {
+
+bool animationsEnabled()
+{
+#ifdef Q_OS_WIN
+    BOOL enabled = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return enabled != FALSE;
+#endif
+    return true;
+}
 
 class FadeOverlay final : public QWidget {
 public:
     FadeOverlay(QWidget *parent, const QPixmap &from, const QPixmap &to)
         : QWidget(parent), m_from(from), m_to(to) {
         setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
     }
 
     void setDirection(StackAnimator::Direction direction) { m_direction = direction; }
@@ -112,6 +127,10 @@ namespace StackAnimator {
 bool animate(QStackedWidget *stack, int newIndex, int duration, Direction direction) {
     if (!stack) return false;
     if (newIndex < 0 || newIndex >= stack->count()) return false;
+    if (!animationsEnabled()) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
 
     const int currentIndex = stack->currentIndex();
     if (currentIndex == newIndex) return false;
@@ -169,6 +188,10 @@ bool animate(QStackedWidget *stack, int newIndex, int duration, Direction direct
 bool fadeIn(QStackedWidget *stack, int newIndex, int duration) {
     if (!stack) return false;
     if (newIndex < 0 || newIndex >= stack->count()) return false;
+    if (!animationsEnabled()) {
+        stack->setCurrentIndex(newIndex);
+        return false;
+    }
     if (stack->currentIndex() == newIndex) return false;
 
     QWidget *next = stack->widget(newIndex);

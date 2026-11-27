@@ -3,9 +3,9 @@
     一鍵腳本：從源代碼構建 YumuStudio。
 
 .DESCRIPTION
-    只構建主程式。轉寫引擎（whisper.cpp / faster-whisper / FunASR 等）
-    及模型由程式內的「設定 → 音訊轉寫引擎」於執行時自動下載或本機編譯，
-    因此不需要 whisper.cpp 源碼，也不需要 Vulkan SDK。
+    構建主程式及 yumu-transcribe bridge。轉寫引擎由官方 transcribe.cpp
+    native package 提供，GGUF 模型由程式內的「模型」頁於執行時下載，
+    因此不需要預先安裝 whisper.cpp、Python 或 Vulkan SDK。
 
 .PARAMETER QtPath
     Qt6 MSVC 路徑，例如 C:\Qt\6.11.0\msvc2022_64。
@@ -80,7 +80,7 @@ if ($Clean -and (Test-Path $yb)) {
 # ─── 構建 YumuStudio ─────────────────────────────────────────────────────────
 Push-Location $yumuRoot
 Log "Configure YumuStudio..."
-cmake -B build -DCMAKE_PREFIX_PATH="$QtPath" -DYUMU_BUILD_SELFTEST=OFF
+cmake -B build -DCMAKE_PREFIX_PATH="$QtPath"
 if ($LASTEXITCODE -ne 0) { ERR "YumuStudio configure 失敗" }
 
 Log "構建 YumuStudio..."
@@ -91,7 +91,7 @@ Pop-Location
 $exe = "$yumuRoot\build\Release\YumuStudio.exe"
 if (Test-Path $exe) {
     OK "================================================"
-    OK " YumuStudio.exe 構建成功！（模式：標準，引擎於程式內下載）"
+    OK " YumuStudio.exe + yumu-transcribe.exe 構建成功！（引擎於程式內下載）"
     OK " 位置：$exe"
     OK "================================================"
     if ($Launch) { Start-Process $exe }

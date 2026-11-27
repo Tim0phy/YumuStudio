@@ -1,8 +1,6 @@
 # Yumu Studio 從源代碼建構說明書
 
-本文件說明如何在 Windows 上由源代碼建構 Yumu Studio（`YumuStudio.exe`）。
-所有步驟同樣適用於一般用户與開發者；建構完成後如需製作免安裝的便攜版，
-請參閱 [MAKE_PORTABLE.md](MAKE_PORTABLE.md)。
+本文件說明如何在 Windows 上由源代碼建構 Yumu Studio。建構只需要 Qt 6、Visual Studio 2022 及 CMake；轉寫引擎與模型在程式內按需下載。
 
 ---
 
@@ -11,29 +9,22 @@
 | 項目 | 要求 |
 |---|---|
 | 作業系統 | Windows 10 / 11（64 位元） |
-| 編譯器 | Visual Studio 2022，需勾選「**使用 C++ 的桌面開發**」工作負載（MSVC v143） |
-| Qt | Qt 6.7 – 6.11 開源版，選擇 **MSVC 2022 64-bit** 元件 |
-| CMake | 3.20 或以上（Visual Studio 2022 已內置，亦可獨立安裝） |
-| Git | 建議安裝（用於取得源代碼），非必需 |
-| FFmpeg | 僅**執行期**需要（見第五節），建構不需要 |
+| 編譯器 | Visual Studio 2022，需勾選「使用 C++ 的桌面開發」工作負載 |
+| Qt | Qt 6.7–6.11 開源版，MSVC 2022 64-bit |
+| CMake | 3.20 或以上 |
+| FFmpeg | 僅執行期需要；用於抽取音訊及匯出影片 |
 
-> **重要：不需要預先準備 whisper.cpp、CUDA Toolkit 或模型檔案。**
-> 六個轉寫引擎（whisper.cpp、faster-whisper、FunASR、Qwen3-ASR、FireRedASR、
-> Parakeet）與所有 AI 模型均由程式內建的「設定 → 音訊轉寫引擎」頁面於
-> **執行時自動下載或在本機編譯**。Vulkan SDK 亦只在用戶想讓程式替自己
-> 自動編譯 Vulkan 版 whisper.cpp 時才需要。
+不需要預先安裝 whisper.cpp、Python、CUDA Toolkit 或 Vulkan SDK。程式會在「模型」頁下載官方 transcribe.cpp native package（CPU＋Vulkan 或 CUDA）及所需的 GGUF 模型。
 
-### 安裝 Qt 的注意事項
+### Qt 元件
 
-使用 [Qt Online Installer](https://www.qt.io/download-open-source) 時：
+Qt Online Installer 需要：
 
-1. 選擇任一 Qt 6.7 至 6.11 版本；
-2. 勾選 **MSVC 2022 64-bit**；
-3. 保持預設元件即可（程式需要 Core、Gui、Widgets、Network、Multimedia、
-   MultimediaWidgets，全部屬於預設安裝）。
-
-以下說明假設 Qt 安裝在 `C:\Qt\6.11.0\msvc2022_64`。如版本不同，
-請把指令中的路徑換成自己的安裝位置。
+- Core、Gui、Widgets
+- Network、Sql（SQLite driver）
+- Multimedia、MultimediaWidgets
+- LinguistTools（`lrelease`，建構翻譯資源）
+- Test（只在建置測試時使用）
 
 ---
 
@@ -44,93 +35,78 @@ git clone <本倉庫網址> YumuStudio
 cd YumuStudio
 ```
 
-或直接在 GitHub 下載 ZIP 並解壓。
-
 ---
 
 ## 三、建構
 
-### 方法 A：一鍵腳本（最簡單）
+### 一鍵腳本（推薦）
 
 ```powershell
-cd <專案根目錄>
 powershell -ExecutionPolicy Bypass -File scripts\rebuild_all.ps1
 ```
 
-腳本會自動偵測 `C:\Qt` 下的 Qt 6.7–6.11 MSVC 安裝、增量構建，
-完成後顯示 `build\Release\YumuStudio.exe` 位置。
 常用參數：
 
 | 參數 | 說明 |
 |---|---|
 | `-QtPath "C:\Qt\6.11.0\msvc2022_64"` | 手動指定 Qt 路徑 |
-| `-Clean` | 先刪除 build 目錄完整重建 |
-| `-Launch` | 構建成功後立即啟動 |
-| `-BuildinWhisper` | （進階）另外編譯 whisper.cpp 並靜態連結進主程式；啟用 Vulkan 時需要 Vulkan SDK |
+| `-Clean` | 先刪除 build 目錄 |
+| `-Launch` | 建置成功後立即啟動 |
 
-### 方法 B：手動 CMake
-
-在源代碼根目錄（有 `CMakeLists.txt` 的那一層）執行：
+### 手動 CMake
 
 ```powershell
 cmake -B build -S . -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0\msvc2022_64"
 cmake --build build --config Release --parallel
 ```
 
-完成後可執行檔位於：
+輸出：
 
-```
+```text
 build\Release\YumuStudio.exe
+build\Release\yumu-transcribe.exe
 ```
 
-### 使用 Visual Studio 圖形介面（替代方法）
+`yumu-transcribe.exe` 是 app 與官方 transcribe.cpp C API 之間的程序隔離橋樑。它必須與 `YumuStudio.exe` 放在同一資料夾（或 `bin\`），但不需要與 app 靜態連結。
+
+### 建置及執行測試
 
 ```powershell
-cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0\msvc2022_64"
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-然後開啟 `build\YumuStudio.sln`，選取 **Release | x64** 並建置 `YumuStudio` 專案。
-
-### 可用的 CMake 開關
-
-| 參數 | 預設 | 說明 |
-|---|---|---|
-| `-DCMAKE_PREFIX_PATH=...` | （必填） | Qt 6 MSVC 安裝路徑 |
-| `-DYUMU_ENABLE_VULKAN=OFF` | ON | 僅在使用內置 whisper.cpp 靜態連結時有意義，一般建置不用理會 |
+測試使用 Qt 的 `offscreen` platform，不需要顯示器。網絡模型下載及真實轉寫不會在一般 `ctest` 中執行。
 
 ---
 
 ## 四、直接執行 build 輸出
 
-`build\Release\YumuStudio.exe` 需要能找到 Qt 的 DLL，三種方式任擇其一：
+`build\Release\YumuStudio.exe` 需要 Qt DLL。任選一種：
 
-1. 把 `C:\Qt\6.11.0\msvc2022_64\bin` 加入 PATH 後再啟動；或
-2. 執行一次 `windeployqt build\Release\YumuStudio.exe`，之後該資料夾即可獨立執行；或
-3. 直接按 [MAKE_PORTABLE.md](MAKE_PORTABLE.md) 製作完整便攜版（推薦）。
-
-## 五、FFmpeg（執行期）
-
-轉寫前需要抽取音訊，程式會依下列順序尋找 `ffmpeg.exe`：
-
-1. Portable 包內的 `bin\ffmpeg.exe`；
-2. 設定中手動指定的路徑（設定 → 一般設定 → 轉寫進階 → FFmpeg 路徑）；
-3. 系統 PATH 中的 `ffmpeg`。
-
-最簡單的做法是下載 FFmpeg Windows 組建後，將 `ffmpeg.exe`
-放到便攜包的 `bin\` 資料夾（見便攜版說明書）。
+1. 把 `C:\Qt\6.11.0\msvc2022_64\bin` 加入 `PATH`；
+2. 執行 `windeployqt build\Release\YumuStudio.exe`；或
+3. 使用 `docs/MAKE_PORTABLE.md` 製作便攜版。
 
 ---
 
-## 六、首次啟動流程
+## 五、FFmpeg（執行期）
 
-1. 啟動後程式只會在**第一次**自動開啟設定頁，引導進行硬體偵測；
-   之後每次啟動不會再打斷操作。
-2. 到「音訊轉寫引擎」頁面選擇引擎及 CPU / CUDA / Vulkan 變體並按下「安裝」：
-   - whisper.cpp 有官方預編譯包時直接下載解壓；
-   - 官方沒有 Vulkan 預編譯包時，若偵測到 CMake + MSVC + Vulkan SDK 會自動本機編譯；
-   - Python 引擎會自動部署一份私有 Python 3.12 環境，不影響系統 Python。
-3. 在同一頁面下載所需模型。
-4. 選好影片即可按「轉寫」（Ctrl+G）。
+程式依序尋找：
+
+1. 便攜包內的 `bin\ffmpeg.exe`；
+2. 設定中指定的 FFmpeg 路徑；
+3. 系統 `PATH` 中的 `ffmpeg`。
+
+---
+
+## 六、首次啟動
+
+1. 開啟左側「模型」頁。
+2. 安裝 `transcribe.cpp · CPU + Vulkan`（任何電腦可用），NVIDIA 用戶亦可安裝 CUDA 版本。
+3. 搜尋或篩選模型，選擇量化版本並下載。預設建議 `Whisper large-v3-turbo Q8_0`；中文／廣東話亦可選 Fun-ASR-Nano。
+4. 回到「工作室」，開啟影片，選擇語言，按「轉寫」。
+
+模型下載前會由 Hugging Face metadata 解析 SHA-256，下載後強制驗證。舊版 `.bin`、ONNX、PyTorch 模型不會被刪除，但新版不再載入它們；請下載對應的 GGUF 版本。
 
 ---
 
@@ -138,9 +114,9 @@ cmake -B build -S . -G "Visual Studio 17 2022" -DCMAKE_PREFIX_PATH="C:\Qt\6.11.0
 
 | 問題 | 解決方法 |
 |---|---|
-| `Could not find a package configuration file provided by "Qt6"` | `-DCMAKE_PREFIX_PATH` 未指向 Qt 的 MSVC 目錄（應包含 `lib\cmake\Qt6`） |
-| 找不到 `Qt6Multimedia` | Qt 安裝時未包含 Multimedia 元件，用 Qt Maintenance Tool 補裝 |
-| 連結錯誤 LNK1168 / 無法覆寫 YumuStudio.exe | 先關閉正在執行的 YumuStudio.exe 再重建 |
-| 建置成功但啟動即閃退 | 以 windeployqt 部署 DLL（見第四節），不要只複製 exe |
-| 轉寫時提示找不到 whisper.cpp 後端 | 到「設定 → 音訊轉寫引擎」安裝後端，或在進階設定手動指定 whisper-cli.exe |
-
+| `Could not find a package configuration file provided by "Qt6"` | `-DCMAKE_PREFIX_PATH` 未指向 Qt 的 MSVC 目錄 |
+| 找不到 `Qt6Sql` 或 `QSQLITE driver not loaded` | 安裝 Qt Sql 元件，並確認 `plugins\sqldrivers\qsqlite.dll` 已部署 |
+| `lrelease` 找不到 | 安裝 Qt LinguistTools 元件 |
+| 建置成功但啟動即閃退 | 用 `windeployqt` 部署 Qt DLL，不要只複製 exe |
+| 轉寫提示找不到 runtime | 到「模型」頁安裝 transcribe.cpp runtime，並確認 `yumu-transcribe.exe` 與 app 同目錄 |
+| 模型下載失敗 | 確認網絡可連 Hugging Face，並重試；沒有可信 SHA-256 的檔案會被拒絕 |

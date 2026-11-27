@@ -1,15 +1,17 @@
 #pragma once
+
 #include <QMainWindow>
 #include <QProgressBar>
 #include <QLabel>
 #include <QStackedWidget>
 #include "subtitlemodel.h"
-#include "whisperengine.h"
+#include "transcriptionengine.h"
 #include "translationengine.h"
 #include "subtitlecorrectionengine.h"
 #include "appupdatechecker.h"
 #include "ffmpegexporter.h"
 #include "translationpreviewdialog.h"
+#include "glossary.h"
 
 class VideoPreview;
 class WaveformWidget;
@@ -18,10 +20,11 @@ class SubtitleStyleCard;
 class GlossaryCard;
 class PromptCard;
 class SettingsDialog;
-class QAction;
-class QMenu;
-class QToolButton;
+class ModelManagerPage;
 class QPushButton;
+class QToolButton;
+class QMenu;
+class QAction;
 class QComboBox;
 class QCheckBox;
 class QFrame;
@@ -32,12 +35,11 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
-    ~MainWindow();
+    ~MainWindow() override;
 
 protected:
-    // v2.0: runtime backend provisioning
     void dragEnterEvent(QDragEnterEvent *e) override;
-    void dropEvent(QDropEvent *e)           override;
+    void dropEvent(QDropEvent *e) override;
 
 private slots:
     void openVideo();
@@ -57,19 +59,22 @@ private slots:
     void startExport();
     void startAdvancedExport();
     void openSettings();
+    void openModels();
     void openSmartSplit();
     void openCutAlign();
     void ensureRuntimeBackend();
-    void onSegmentReady(SubtitleEntry entry);
+    void onEntriesReady(const QList<SubtitleEntry> &entries);
+    void onTranscriptionProgress(int pct, const QString &message);
     void onTranscriptionFinished(bool ok, const QString &err);
     void onTranslationBatch(int startIdx, QStringList translations);
     void onExportFinished(bool ok, const QString &err);
 
 private:
     void buildUI();
-    void createSettingsPage();
+    QWidget *buildSidebar();
     QWidget *buildTopBar();
     QWidget *buildWorkspace();
+    void createSettingsPage();
     void connectSignals();
     void retranslateUi();
     void refreshLanguageChoices();
@@ -79,72 +84,83 @@ private:
     void beginTask();
     void endTask();
     bool hasActiveTask() const;
-    void loadVideoFile(const QString &path);   // v8.7 shared helper
+    void loadVideoFile(const QString &path);
     void showWorkspace();
+    void showPage(QWidget *page);
     void updateNavActive();
     void onRightToolbarPage(int page);
     void onStyleCardChanged(const SubtitleStyle &s);
     void onSubtitlePositionEdited();
     void onGlossaryCardChanged();
     void onPromptCardChanged();
+    void refreshTranscriptionAvailability();
+    void updateWorkspaceActions();
+    void updateCountLabel();
 
-    SubtitleModel            *m_model         = nullptr;
-    WhisperEngine            *m_whisper       = nullptr;
-    TranslationEngine        *m_translator    = nullptr;
-    SubtitleCorrectionEngine *m_corrector     = nullptr;
-    AppUpdateChecker         *m_appUpdate     = nullptr;
-    FFmpegExporter           *m_exporter      = nullptr;
-    QString            m_currentVideoPath;
-    qint64             m_videoDurationMs = 0;
+    SubtitleModel *m_model = nullptr;
+    TranscriptionEngine *m_transcriber = nullptr;
+    TranslationEngine *m_translator = nullptr;
+    SubtitleCorrectionEngine *m_corrector = nullptr;
+    AppUpdateChecker *m_appUpdate = nullptr;
+    FFmpegExporter *m_exporter = nullptr;
+    QString m_currentVideoPath;
+    qint64 m_videoDurationMs = 0;
 
-    VideoPreview   *m_videoPreview  = nullptr;
-    WaveformWidget *m_waveform      = nullptr;
-    SubtitleEditor *m_editor        = nullptr;
-    SubtitleStyleCard *m_styleCard  = nullptr;
-    GlossaryCard   *m_glossCard    = nullptr;
-    PromptCard     *m_promptCard   = nullptr;
-    QStackedWidget *m_rightStack   = nullptr;
-    QSplitter      *m_topSplit     = nullptr;
-    QToolButton    *m_rightTranscriptBtn = nullptr;
-    QToolButton    *m_rightStyleBtn = nullptr;
-    QToolButton    *m_rightGlossBtn = nullptr;
-    QToolButton    *m_rightPromptBtn = nullptr;
-    // Pastel header (mockup): hamburger + centered title + Ready pill.
-    QToolButton    *m_hamburgerBtn = nullptr;
-    QMenu          *m_navMenu      = nullptr;
-    QAction        *m_navWorkspaceAction = nullptr;
-    QAction        *m_navSettingsAction  = nullptr;
-    QLabel         *m_titleLabel   = nullptr;
-    QFrame         *m_readyPill    = nullptr;
-    QFrame         *m_readyDot     = nullptr;
-    QLabel         *m_readyText    = nullptr;
-    // Video-card file bar (mockup black strip, 7 buttons).
-    QFrame         *m_fileBar      = nullptr;
-    QPushButton    *m_fileOpenBtn  = nullptr;
-    QPushButton    *m_fileImportBtn = nullptr;
-    QPushButton    *m_fileTranscribeBtn = nullptr;
-    QPushButton    *m_fileTranslateBtn = nullptr;
-    QPushButton    *m_fileExportBtn = nullptr;
-    QPushButton    *m_toolSplitBtn = nullptr;
-    QPushButton    *m_toolCutBtn   = nullptr;
-    QProgressBar   *m_progressBar   = nullptr;
-    QLabel         *m_statusLabel   = nullptr;
-    QLabel         *m_languageLabel = nullptr;
-    QLabel         *m_safeFrameLabel = nullptr;
-    QLabel         *m_previewLabel  = nullptr;
-    QLabel         *m_previewCount  = nullptr;
-    QLabel         *m_editorCount   = nullptr;
-    QLabel         *m_timelineLabel = nullptr;
-    QPushButton    *m_stopTranscribeButton = nullptr;
-    QComboBox      *m_languageCombo = nullptr;
-    QComboBox      *m_safeFrameCombo = nullptr;
-    QCheckBox      *m_lowResCheck = nullptr;
-    QComboBox      *m_previewQualityCombo = nullptr;
-    QComboBox      *m_previewFpsCombo = nullptr;
-    QCheckBox      *m_hardwareCheck = nullptr;
-    QLabel         *m_fpsLabel = nullptr;
-    QStackedWidget  *m_pages         = nullptr;
-    SettingsDialog *m_settingsPage  = nullptr;
+    VideoPreview *m_videoPreview = nullptr;
+    WaveformWidget *m_waveform = nullptr;
+    SubtitleEditor *m_editor = nullptr;
+    SubtitleStyleCard *m_styleCard = nullptr;
+    GlossaryCard *m_glossCard = nullptr;
+    PromptCard *m_promptCard = nullptr;
+    QStackedWidget *m_rightStack = nullptr;
+    QSplitter *m_topSplit = nullptr;
+    QPushButton *m_rightTranscriptBtn = nullptr;
+    QPushButton *m_rightStyleBtn = nullptr;
+    QPushButton *m_rightGlossBtn = nullptr;
+    QPushButton *m_rightPromptBtn = nullptr;
+
+    QLabel *m_titleLabel = nullptr;
+    QLabel *m_fileNameLabel = nullptr;
+    QLabel *m_readyText = nullptr;
+    QLabel *m_sidebarEdition = nullptr;
+    QLabel *m_sidebarHint = nullptr;
+    QPushButton *m_navWorkspaceButton = nullptr;
+    QPushButton *m_navModelsButton = nullptr;
+    QPushButton *m_navSettingsButton = nullptr;
+
+    QPushButton *m_fileOpenBtn = nullptr;
+    QPushButton *m_fileTranscribeBtn = nullptr;
+    QPushButton *m_fileTranslateBtn = nullptr;
+    QPushButton *m_fileExportBtn = nullptr;
+    QPushButton *m_stopTranscribeButton = nullptr;
+    QToolButton *m_moreToolsBtn = nullptr;
+    QMenu *m_moreToolsMenu = nullptr;
+    QAction *m_importAction = nullptr;
+    QAction *m_smartSplitAction = nullptr;
+    QAction *m_cutAlignAction = nullptr;
+    QFrame *m_workspaceEmpty = nullptr;
+    QPushButton *m_emptyOpenBtn = nullptr;
+    QLabel *m_countLabel = nullptr;
+
+    QProgressBar *m_progressBar = nullptr;
+    QLabel *m_statusLabel = nullptr;
+    QLabel *m_languageLabel = nullptr;
+    QLabel *m_safeFrameLabel = nullptr;
+    QLabel *m_previewLabel = nullptr;
+    QLabel *m_timelineLabel = nullptr;
+    QComboBox *m_languageCombo = nullptr;
+    QComboBox *m_safeFrameCombo = nullptr;
+    QCheckBox *m_lowResCheck = nullptr;
+    QComboBox *m_previewQualityCombo = nullptr;
+    QComboBox *m_previewFpsCombo = nullptr;
+    QCheckBox *m_hardwareCheck = nullptr;
+    QLabel *m_fpsLabel = nullptr;
+
+    QStackedWidget *m_pages = nullptr;
+    QWidget *m_workspacePage = nullptr;
+    ModelManagerPage *m_modelsPage = nullptr;
+    SettingsDialog *m_settingsPage = nullptr;
     LocalModelManager *m_updateManager = nullptr;
-    int              m_activeTasks  = 0;
+    QList<GlossaryEntry> m_activeGlossary;
+    int m_activeTasks = 0;
 };

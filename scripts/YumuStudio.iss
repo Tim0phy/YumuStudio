@@ -38,9 +38,9 @@ Name: "launch"; Description: "&Launch Yumu Studio after installation"; GroupDesc
 
 [Files]
 Source: "{#MyAppSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; Models and engines (torch/CUDA/whisper.cpp/model.bin, several GB) are downloaded
-; by the app at runtime, so they are excluded to keep a single Setup.exe under
-; Inno's ~4.2 GB one-file limit. *.pyc bytecode caches are regenerated on demand.
+; transcribe.cpp native packages and GGUF models (several hundred MB to a few GB)
+; are downloaded by the app at runtime, so they are excluded to keep a single
+; Setup.exe under Inno's ~4.2 GB one-file limit.
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "\engines,\models,*.pyc,portable.flag"
 ; NOTE: Do not use "Flags: ignoreversion" on any shared system files.
 

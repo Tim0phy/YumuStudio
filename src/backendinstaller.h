@@ -1,42 +1,52 @@
 #pragma once
-#include <QJsonObject>
-#include <QJsonArray>
-#include <QJsonDocument>
+
 #include <QObject>
 #include <QString>
-#include <QMap>
-#include <QList>
 
+#include "backendcatalog.h"
+
+class DownloadJob;
+class QProcess;
+class ReleaseResolver;
+
+// Downloads and installs the two official transcribe.cpp native packages.
+// Only one package operation is active at a time.
 class BackendInstaller : public QObject {
     Q_OBJECT
 public:
     explicit BackendInstaller(QObject *parent = nullptr);
-    ~BackendInstaller();
+    ~BackendInstaller() override;
 
-    bool isBusy() const; // any session busy
-    bool isBusy(const QString &engineId, const QString &variantId) const;
-    static QString installLabel(const QString &engineId, const QString &variantId);
+    bool isBusy() const { return m_busy; }
+    bool isBusy(const QString &variantId) const;
+    static QString installLabel(const QString &variantId);
 
 public slots:
-    void install(const QString &engineId, const QString &variantId);
-    void cancel(); // cancel all
-    void cancel(const QString &engineId, const QString &variantId);
+    void install(const QString &variantId);
+    void cancel();
 
 signals:
-    void progressDetailed(const QString &engineId, const QString &variantId, int percent, const QString &stage);
-    void logLineDetailed(const QString &engineId, const QString &variantId, const QString &line);
-    void finished(const QString &engineId, const QString &variantId, bool ok, const QString &message);
+    void progressDetailed(const QString &variantId, int percent, const QString &stage);
+    void logLine(const QString &line);
+    void finished(const QString &variantId, bool ok, const QString &message);
 
 private:
-    class Session;
-    QString sessionKey(const QString &engineId, const QString &variantId) const;
-    bool isPythonBusy() const;
-    void enqueuePythonPending(const QString &engineId, const QString &variantId);
-    void tryStartPendingPython();
-    void onSessionFinished(const QString &key, bool ok, const QString &message);
-    void startSession(const QString &engineId, const QString &variantId);
+    void resolveAsset();
+    void download(const BackendAsset &asset);
+    void extract();
+    void finalize();
+    void finish(bool ok, const QString &message);
+    void cleanupFiles();
+    bool runTar(const QStringList &arguments, QString *error);
 
-    QMap<QString, Session*> m_sessions;
-    struct PendingInstall { QString engineId; QString variantId; };
-    QList<PendingInstall> m_pendingPythonQueue;
+    bool m_busy = false;
+    bool m_cancelled = false;
+    QString m_variantId;
+    BackendSpec m_spec;
+    BackendAsset m_asset;
+    QString m_stagingDir;
+    QString m_archivePath;
+    ReleaseResolver *m_resolver = nullptr;
+    DownloadJob *m_download = nullptr;
+    QProcess *m_tar = nullptr;
 };

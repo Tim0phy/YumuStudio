@@ -38,8 +38,24 @@ void ExportDialog::buildUI() {
     // ── Video encoding ────────────────────────────────────────────────────────
     auto *vidGroup = new QGroupBox(tr("Video Encoding (Burn mode)"));
     auto *vidForm  = new QFormLayout(vidGroup);
-    m_codecCombo   = new QComboBox; m_codecCombo->addItems({"libx264","libx265","libvpx-vp9"});
-    m_presetCombo  = new QComboBox; m_presetCombo->addItems({"ultrafast","fast","medium","slow","veryslow"});
+    m_codecCombo   = new QComboBox;
+    m_codecCombo->addItem("libx264", 0);
+    m_codecCombo->addItem("libx265", 1);
+    m_codecCombo->addItem("libvpx-vp9", 2);
+    m_codecCombo->setItemData(0, tr("libx264 — H.264, best compatibility"), Qt::ToolTipRole);
+    m_codecCombo->setItemData(1, tr("libx265 — H.265/HEVC, smaller files, slower encoding"), Qt::ToolTipRole);
+    m_codecCombo->setItemData(2, tr("libvpx-vp9 — VP9/WebM, royalty-free"), Qt::ToolTipRole);
+    m_presetCombo  = new QComboBox;
+    m_presetCombo->addItem("ultrafast", 0);
+    m_presetCombo->addItem("fast", 1);
+    m_presetCombo->addItem("medium", 2);
+    m_presetCombo->addItem("slow", 3);
+    m_presetCombo->addItem("veryslow", 4);
+    m_presetCombo->setItemData(0, tr("Ultrafast — largest files, quickest encode"), Qt::ToolTipRole);
+    m_presetCombo->setItemData(1, tr("Fast — quick encode, good balance"), Qt::ToolTipRole);
+    m_presetCombo->setItemData(2, tr("Medium — default balance of speed and size"), Qt::ToolTipRole);
+    m_presetCombo->setItemData(3, tr("Slow — better compression, slower encode"), Qt::ToolTipRole);
+    m_presetCombo->setItemData(4, tr("Veryslow — best compression, slowest encode"), Qt::ToolTipRole);
     m_presetCombo->setCurrentText("fast");
     m_crfSpin      = new QSpinBox; m_crfSpin->setRange(0,51); m_crfSpin->setValue(23);
     m_audioBrSpin  = new QSpinBox; m_audioBrSpin->setRange(64,320); m_audioBrSpin->setValue(192);

@@ -13,11 +13,11 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(8);
     m_title = new QLabel(tr("轉寫提示詞"), this);
-    m_title->setObjectName(QStringLiteral("yumuCardTitle"));
+    m_title->setObjectName(QStringLiteral("cardTitle"));
     root->addWidget(m_title);
-    m_hint = new QLabel(tr("一句起兩句止，描述口音、領域或專有名詞。生效於 whisper.cpp 與 faster-whisper；其他引擎沿用專屬詞庫。清空即還原。"), this);
+    m_hint = new QLabel(tr("用一兩句描述口音、領域或專有名詞。提示詞會傳給支援提示的模型，詞庫亦會用作詞彙提示。清空即還原。"), this);
     m_hint->setWordWrap(true);
-    m_hint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_hint->setObjectName(QStringLiteral("secondaryText"));
     root->addWidget(m_hint);
 
     m_edit = new QTextEdit(this);
@@ -30,18 +30,18 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
 
     auto *btnRow = new QHBoxLayout;
     m_count = new QLabel(tr("0 字"), this);
-    m_count->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_count->setObjectName(QStringLiteral("secondaryText"));
     btnRow->addWidget(m_count);
     btnRow->addStretch();
     m_clearBtn = new QPushButton(tr("清除"), this);
-    m_clearBtn->setObjectName(QStringLiteral("pillBtnSecondary"));
+    m_clearBtn->setObjectName(QStringLiteral("secondaryButton"));
     m_clearBtn->setCursor(Qt::PointingHandCursor);
     connect(m_clearBtn, &QPushButton::clicked, this, [this] {
         m_edit->clear();
         savePrompt();
     });
     m_saveBtn = new QPushButton(tr("儲存提示詞"), this);
-    m_saveBtn->setObjectName(QStringLiteral("pillBtn"));
+    m_saveBtn->setObjectName(QStringLiteral("primaryButton"));
     m_saveBtn->setCursor(Qt::PointingHandCursor);
     connect(m_saveBtn, &QPushButton::clicked, this, &PromptCard::savePrompt);
     btnRow->addWidget(m_clearBtn);
@@ -53,7 +53,7 @@ PromptCard::PromptCard(QWidget *parent) : QWidget(parent) {
 
 void PromptCard::retranslateUi() {
     if (m_title) m_title->setText(tr("轉寫提示詞"));
-    if (m_hint) m_hint->setText(tr("一句起兩句止，描述口音、領域或專有名詞。生效於 whisper.cpp 與 faster-whisper；其他引擎沿用專屬詞庫。清空即還原。"));
+    if (m_hint) m_hint->setText(tr("用一兩句描述口音、領域或專有名詞。提示詞會傳給支援提示的模型，詞庫亦會用作詞彙提示。清空即還原。"));
     if (m_edit) m_edit->setPlaceholderText(tr("例如：這是香港科技播客，講者有陳生同阿May，成日提到大語言模型同RAG。"));
     if (m_count) m_count->setText(tr("%1 字").arg(m_edit ? m_edit->toPlainText().trimmed().size() : 0));
     if (m_clearBtn) m_clearBtn->setText(tr("清除"));
@@ -62,13 +62,13 @@ void PromptCard::retranslateUi() {
 
 void PromptCard::reload() {
     const QSignalBlocker blocker(m_edit);
-    m_edit->setPlainText(AppConfig::instance().whisper.customPrompt);
+    m_edit->setPlainText(AppConfig::instance().transcription.customPrompt);
     m_count->setText(tr("%1 字").arg(m_edit->toPlainText().trimmed().size()));
 }
 
 void PromptCard::savePrompt() {
     auto &cfg = AppConfig::instance();
-    cfg.whisper.customPrompt = m_edit->toPlainText().trimmed();
+    cfg.transcription.customPrompt = m_edit->toPlainText().trimmed();
     cfg.save();
     emit promptChanged();
 }

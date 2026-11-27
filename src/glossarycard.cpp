@@ -17,11 +17,11 @@ GlossaryCard::GlossaryCard(QWidget *parent) : QWidget(parent) {
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(8);
     m_title = new QLabel(tr("專屬詞庫"), this);
-    m_title->setObjectName(QStringLiteral("yumuCardTitle"));
+    m_title->setObjectName(QStringLiteral("cardTitle"));
     root->addWidget(m_title);
-    m_hint = new QLabel(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 whisper.cpp / faster-whisper 的提示詞。"), this);
+    m_hint = new QLabel(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到字幕，並作為模型的詞彙提示。"), this);
     m_hint->setWordWrap(true);
-    m_hint->setStyleSheet(QStringLiteral("color:#8E86A0; font-size:8pt; background:transparent;"));
+    m_hint->setObjectName(QStringLiteral("secondaryText"));
     root->addWidget(m_hint);
 
     m_table = new QTableWidget(0, 2, this);
@@ -34,15 +34,15 @@ GlossaryCard::GlossaryCard(QWidget *parent) : QWidget(parent) {
 
     auto *btnRow = new QHBoxLayout;
     m_addBtn = new QPushButton(tr("新增"), this);
-    m_addBtn->setObjectName(QStringLiteral("pillBtnSecondary"));
+    m_addBtn->setObjectName(QStringLiteral("secondaryButton"));
     m_addBtn->setCursor(Qt::PointingHandCursor);
     connect(m_addBtn, &QPushButton::clicked, this, &GlossaryCard::addRow);
     m_delBtn = new QPushButton(tr("刪除"), this);
-    m_delBtn->setObjectName(QStringLiteral("pillBtnSecondary"));
+    m_delBtn->setObjectName(QStringLiteral("secondaryButton"));
     m_delBtn->setCursor(Qt::PointingHandCursor);
     connect(m_delBtn, &QPushButton::clicked, this, &GlossaryCard::removeSelectedRows);
     m_saveBtn = new QPushButton(tr("儲存詞庫"), this);
-    m_saveBtn->setObjectName(QStringLiteral("pillBtn"));
+    m_saveBtn->setObjectName(QStringLiteral("primaryButton"));
     m_saveBtn->setCursor(Qt::PointingHandCursor);
     connect(m_saveBtn, &QPushButton::clicked, this, &GlossaryCard::saveGlossary);
     btnRow->addWidget(m_addBtn);
@@ -56,7 +56,7 @@ GlossaryCard::GlossaryCard(QWidget *parent) : QWidget(parent) {
 
 void GlossaryCard::retranslateUi() {
     if (m_title) m_title->setText(tr("專屬詞庫"));
-    if (m_hint) m_hint->setText(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 whisper.cpp / faster-whisper 的提示詞。"));
+    if (m_hint) m_hint->setText(tr("常被辨識錯的人名、品牌、術語。儲存後會套用到字幕，並作為模型的詞彙提示。"));
     if (m_table) m_table->setHorizontalHeaderLabels({tr("辨識到的詞"), tr("正確用詞")});
     if (m_addBtn) m_addBtn->setText(tr("新增"));
     if (m_delBtn) m_delBtn->setText(tr("刪除"));

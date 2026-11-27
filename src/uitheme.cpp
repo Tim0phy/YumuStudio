@@ -26,50 +26,48 @@ namespace {
 
     Tokens makeLight() {
         Tokens t;
-        // Yumu pastel redesign (see mockups): pink header, lavender cards,
-        // purple accent, mint preview pills.
-        t.windowBg   = "#F7F4FA"; t.topBarBg  = "#E8B4DC";
-        t.panelBg    = "#ECE6F2"; t.panelHover = "#E0D6EE";
-        t.inputBg    = "#FFFFFF"; t.timelineBg = "#ECE6F2";
-        t.border     = "#D9CFE8"; t.borderSoft = "#E6DDF2"; t.inputBorder = "#C9BCE0";
-        t.accent     = "#7B61B8"; t.accentHover = "#6A4FA8"; t.accentPressed = "#5A4196";
-        t.pillBg       = "#DDE9E4"; t.pillBorder = "#B9CFC4";
-        t.navActiveBg = "#7B61B8"; t.navActiveBorder = "#7B61B8"; t.navActiveText = "#FFFFFF";
-        t.text       = "#2A2433"; t.textSecond = "#5A5266"; t.textMuted = "#8E86A0";
-        t.danger     = "#C0392B"; t.dangerBg = "#FDF0EE"; t.dangerBgHover = "#FCE4E0";
-        t.dangerText = "#8B1A1A"; t.dangerBorder = "#F5C6C0";
-        t.success    = "#2E7D32"; t.successBorder = "#C8E6C9";
-        t.warning    = "#E8A838";
-        t.wave       = "#7B61B8"; t.wavePlayed = "#7B61B8"; t.grid = "#D9CFE8";
-        t.menuBg     = "#F4EFF9"; t.menuItem = "#2A2433";
-        t.menuItemSelectedBg = "#7B61B8"; t.menuItemSelectedText = "#FFFFFF";
-        t.tooltipBg  = "#2A2433"; t.tooltipText = "#FFFFFF";
-        t.scrollHandle = "#C9BCE0"; t.scrollHandleHover = "#7B61B8";
-        t.popoverBg  = QColor(43, 36, 51, 242); t.popoverText = "#FFFFFF";
+        // Apple-inspired neutral surfaces, one system-blue accent.
+        t.windowBg   = "#F4F4F6"; t.topBarBg  = "#FAFAFC";
+        t.panelBg    = "#FFFFFF"; t.panelHover = "#F0F0F3";
+        t.inputBg    = "#FFFFFF"; t.timelineBg = "#F8F8FA";
+        t.border     = "#E2E2E7"; t.borderSoft = "#ECECF1"; t.inputBorder = "#D6D6DE";
+        t.accent     = "#0A84FF"; t.accentHover = "#0070E0"; t.accentPressed = "#005FC0";
+        t.pillBg       = "#E9F2FF"; t.pillBorder = "#C9E0FF";
+        t.navActiveBg = "#E9F2FF"; t.navActiveBorder = "#C9E0FF"; t.navActiveText = "#0066CC";
+        t.text       = "#1D1D1F"; t.textSecond = "#6E6E73"; t.textMuted = "#8E8E93";
+        t.danger     = "#FF3B30"; t.dangerBg = "#FFF1F0"; t.dangerBgHover = "#FFE3E1";
+        t.dangerText = "#C81E1E"; t.dangerBorder = "#FFC9C6";
+        t.success    = "#248A3D"; t.successBorder = "#BCE8C6";
+        t.warning    = "#C77700";
+        t.wave       = "#8E8E93"; t.wavePlayed = "#0A84FF"; t.grid = "#E2E2E7";
+        t.menuBg     = "#FFFFFF"; t.menuItem = "#1D1D1F";
+        t.menuItemSelectedBg = "#E9F2FF"; t.menuItemSelectedText = "#0066CC";
+        t.tooltipBg  = "#1D1D1F"; t.tooltipText = "#FFFFFF";
+        t.scrollHandle = "#C7C7CC"; t.scrollHandleHover = "#8E8E93";
+        t.popoverBg  = QColor(29, 29, 31, 245); t.popoverText = "#FFFFFF";
         return t;
     }
 
     Tokens makeDark() {
         Tokens t;
-        // Dark-purple sibling of the pastel light theme (same design family).
-        t.windowBg   = "#211C2E"; t.topBarBg  = "#372A55";
-        t.panelBg    = "#2C2540"; t.panelHover = "#38304F";
-        t.inputBg    = "#241F33"; t.timelineBg = "#241F33";
-        t.border     = "#453A63"; t.borderSoft = "#372E52"; t.inputBorder = "#54487A";
-        t.accent     = "#A78BFA"; t.accentHover = "#BBA6FB"; t.accentPressed = "#9370F5";
-        t.pillBg     = "#3A3358"; t.pillBorder = "#54487A";
-        t.navActiveBg = "#A78BFA"; t.navActiveBorder = "#A78BFA"; t.navActiveText = "#221D33";
-        t.text       = "#EDE8F7"; t.textSecond = "#B6AACC"; t.textMuted = "#847A9E";
-        t.danger     = "#F08A80"; t.dangerBg = "#3A2320"; t.dangerBgHover = "#4A2C28";
+        t.windowBg   = "#151517"; t.topBarBg  = "#1C1C1F";
+        t.panelBg    = "#202024"; t.panelHover = "#2A2A2F";
+        t.inputBg    = "#26262B"; t.timelineBg = "#18181B";
+        t.border     = "#34343A"; t.borderSoft = "#29292E"; t.inputBorder = "#44444C";
+        t.accent     = "#0A84FF"; t.accentHover = "#3D9BFF"; t.accentPressed = "#006EDB";
+        t.pillBg     = "#17314D"; t.pillBorder = "#274D73";
+        t.navActiveBg = "#1B334D"; t.navActiveBorder = "#274D73"; t.navActiveText = "#64B5FF";
+        t.text       = "#F5F5F7"; t.textSecond = "#A1A1A6"; t.textMuted = "#6E6E73";
+        t.danger     = "#FF453A"; t.dangerBg = "#3A2320"; t.dangerBgHover = "#4A2C28";
         t.dangerText = "#FFCDD2"; t.dangerBorder = "#6B3A36";
-        t.success    = "#81C784"; t.successBorder = "#2E4A30";
-        t.warning    = "#FFD54F";
-        t.wave       = "#A78BFA"; t.wavePlayed = "#C4B5FD"; t.grid = "#453A63";
-        t.menuBg     = "#2C2540"; t.menuItem = "#EDE8F7";
-        t.menuItemSelectedBg = "#A78BFA"; t.menuItemSelectedText = "#221D33";
-        t.tooltipBg  = "#EDE8F7"; t.tooltipText = "#221D33";
-        t.scrollHandle = "#54487A"; t.scrollHandleHover = "#A78BFA";
-        t.popoverBg  = QColor(34, 29, 51, 242); t.popoverText = "#EDE8F7";
+        t.success    = "#30D158"; t.successBorder = "#295A35";
+        t.warning    = "#FFD60A";
+        t.wave       = "#636366"; t.wavePlayed = "#64B5FF"; t.grid = "#34343A";
+        t.menuBg     = "#252529"; t.menuItem = "#F5F5F7";
+        t.menuItemSelectedBg = "#1B334D"; t.menuItemSelectedText = "#64B5FF";
+        t.tooltipBg  = "#F5F5F7"; t.tooltipText = "#1D1D1F";
+        t.scrollHandle = "#48484E"; t.scrollHandleHover = "#8E8E93";
+        t.popoverBg  = QColor(37, 37, 41, 245); t.popoverText = "#F5F5F7";
         return t;
     }
 
@@ -134,7 +132,7 @@ void applyTheme(QApplication *app, Mode m) {
     pal.setColor(QPalette::Button, t.panelHover);
     pal.setColor(QPalette::ButtonText, t.text);
     pal.setColor(QPalette::Highlight, t.accent);
-    pal.setColor(QPalette::HighlightedText, g_mode == Mode::Dark ? QColor(34,29,51) : QColor(255,255,255));
+    pal.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
     pal.setColor(QPalette::Disabled, QPalette::Text, t.textMuted);
     app->setPalette(pal);
     app->setStyleSheet(styleSheet());

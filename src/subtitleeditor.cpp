@@ -6,9 +6,12 @@
 #include <QHeaderView>
 #include <QPushButton>
 #include <QInputDialog>
+#include <QLabel>
 #include <QMessageBox>
 #include <QShortcut>
 #include <QRegularExpression>
+#include <QScrollBar>
+#include <QStackedWidget>
 #include <algorithm>
 
 QString SubtitleEditor::msToDisplay(qint64 ms) {
@@ -19,22 +22,24 @@ QString SubtitleEditor::msToDisplay(qint64 ms) {
         .arg(h,1).arg(m,2,10,QChar('0')).arg(s,2,10,QChar('0')).arg(ms,3,10,QChar('0'));
 }
 
-qint64 SubtitleEditor::displayToMs(const QString &str) {
-    QString s = str.trimmed();
-    auto parts = s.split(':');
-    if (parts.size() == 3) {
-        auto sm = parts[2].split('.');
-        return qint64(parts[0].toInt())*3600000
-             + parts[1].toInt()*60000
-             + sm[0].toInt()*1000
-             + (sm.size()>1 ? sm[1].leftJustified(3,'0').left(3).toInt() : 0);
-    } else if (parts.size() == 2) {
-        auto sm = parts[1].split('.');
-        return parts[0].toInt()*60000
-             + sm[0].toInt()*1000
-             + (sm.size()>1 ? sm[1].leftJustified(3,'0').left(3).toInt() : 0);
-    }
-    return 0;
+qint64 SubtitleEditor::displayToMs(const QString &str, bool *ok) {
+    if (ok) *ok = false;
+    const QString s = str.trimmed();
+    static const QRegularExpression re(
+        QStringLiteral("^(?:(\\d{1,2}):)?(\\d{1,3}):(\\d{1,2})(?:[.,](\\d{1,3}))?$"));
+    const auto match = re.match(s);
+    if (!match.hasMatch()) return 0;
+    bool hoursOk = true, minutesOk = true, secondsOk = true, fractionOk = true;
+    const int hours = match.captured(1).isEmpty() ? 0 : match.captured(1).toInt(&hoursOk);
+    const int minutes = match.captured(2).toInt(&minutesOk);
+    const int seconds = match.captured(3).toInt(&secondsOk);
+    const int millis = match.captured(4).isEmpty() ? 0
+        : match.captured(4).leftJustified(3, QLatin1Char('0')).toInt(&fractionOk);
+    if (!hoursOk || !minutesOk || !secondsOk || !fractionOk
+        || minutes > 59 || seconds > 59) return 0;
+    if (ok) *ok = true;
+    return qint64(hours) * 3600000 + qint64(minutes) * 60000
+        + qint64(seconds) * 1000 + millis;
 }
 
 SubtitleEditor::SubtitleEditor(QWidget *parent) : QWidget(parent) {
@@ -62,16 +67,16 @@ void SubtitleEditor::buildUI() {
         return b;
     };
 
-    auto *addBtn    = mkBtn(tr("＋ ADD"),    tr("Add subtitle (Ins)"));
-    auto *delBtn    = mkBtn(tr("— DEL"), tr("Delete selected (Del)"));
-    auto *splitBtn  = mkBtn(tr("SPLIT"),  tr("Split at midpoint"));
-    auto *mergeBtn  = mkBtn(tr("MERGE"),  tr("Merge selected rows"));
-    auto *upBtn     = mkBtn(tr("↑ UP"),     tr("Move up"));
-    auto *downBtn   = mkBtn(tr("↓ DOWN"),   tr("Move down"));
-    auto *shiftBtn  = mkBtn(tr("SHIFT"),  tr("Shift all timecodes by offset"));
-    auto *searchBtn = mkBtn(tr("SEARCH"), tr("Search text (Ctrl+F)"));
-    auto *replaceBtn= mkBtn(tr("REPLACE"),tr("Find & Replace (Ctrl+H)"));
-    auto *correctBtn= mkBtn(tr("AI 校正"), tr("AI subtitle correction"));
+    auto *addBtn    = mkBtn(tr("Add"),    tr("Add subtitle (Ins)"));
+    auto *delBtn    = mkBtn(tr("Delete"), tr("Delete selected (Del)"));
+    auto *splitBtn  = mkBtn(tr("Split"),  tr("Split at midpoint"));
+    auto *mergeBtn  = mkBtn(tr("Merge"),  tr("Merge selected rows"));
+    auto *upBtn     = mkBtn(tr("Up"),     tr("Move up"));
+    auto *downBtn   = mkBtn(tr("Down"),   tr("Move down"));
+    auto *shiftBtn  = mkBtn(tr("Shift"),  tr("Shift all timecodes by offset"));
+    auto *searchBtn = mkBtn(tr("Search"), tr("Search text (Ctrl+F)"));
+    auto *replaceBtn= mkBtn(tr("Replace"),tr("Find & Replace (Ctrl+H)"));
+    auto *correctBtn= mkBtn(tr("AI correct"), tr("AI subtitle correction"));
 
     m_addBtn = addBtn; m_delBtn = delBtn; m_splitBtn = splitBtn; m_mergeBtn = mergeBtn;
     m_upBtn = upBtn; m_downBtn = downBtn; m_shiftBtn = shiftBtn;
@@ -105,10 +110,27 @@ void SubtitleEditor::buildUI() {
     connect(correctBtn,&QPushButton::clicked, this, &SubtitleEditor::onCorrect);
     root->addLayout(btnBar);
 
-    // Magazine ledger table — # folio, mono timecodes, body serif
-    m_table = new QTableWidget(this);
+    m_stack = new QStackedWidget(this);
+    m_emptyPage = new QWidget(m_stack);
+    auto *emptyLayout = new QVBoxLayout(m_emptyPage);
+    emptyLayout->setContentsMargins(24, 24, 24, 24);
+    emptyLayout->setSpacing(6);
+    emptyLayout->addStretch();
+    m_emptyTitle = new QLabel(tr("No subtitles yet"), m_emptyPage);
+    m_emptyTitle->setObjectName("editorEmptyTitle");
+    m_emptyTitle->setAlignment(Qt::AlignCenter);
+    m_emptyHint = new QLabel(tr("Transcribe your video, import an SRT, or add a cue."), m_emptyPage);
+    m_emptyHint->setObjectName("secondaryText");
+    m_emptyHint->setAlignment(Qt::AlignCenter);
+    m_emptyHint->setWordWrap(true);
+    emptyLayout->addWidget(m_emptyTitle);
+    emptyLayout->addWidget(m_emptyHint);
+    emptyLayout->addStretch();
+    m_stack->addWidget(m_emptyPage);
+
+    m_table = new QTableWidget(m_stack);
     m_table->setColumnCount(5);
-    m_table->setHorizontalHeaderLabels({tr("№"), tr("IN —"), tr("OUT —"), tr("TEXT"), tr("TRANSLATION")});
+    m_table->setHorizontalHeaderLabels({tr("#"), tr("Start"), tr("End"), tr("Subtitle"), tr("Translation")});
     auto *hh = m_table->horizontalHeader();
     hh->setSectionResizeMode(0, QHeaderView::Fixed);
     hh->setDefaultSectionSize(44);
@@ -123,8 +145,9 @@ void SubtitleEditor::buildUI() {
     m_table->setFrameShape(QFrame::NoFrame);
     m_table->setShowGrid(false);
     m_table->verticalHeader()->setVisible(false);
-    m_table->verticalHeader()->setDefaultSectionSize(36); // library manuscript ledger
-    root->addWidget(m_table, 1);
+    m_table->verticalHeader()->setDefaultSectionSize(36);
+    m_stack->addWidget(m_table);
+    root->addWidget(m_stack, 1);
 
     auto *delShortcut = new QShortcut(Qt::Key_Delete, m_table);
     connect(delShortcut, &QShortcut::activated, this, &SubtitleEditor::onDelete);
@@ -148,17 +171,19 @@ void SubtitleEditor::buildUI() {
 
 void SubtitleEditor::retranslateUi() {
     if (!m_table) return;
-    m_addBtn->setText(tr("＋ ADD"));       m_addBtn->setToolTip(tr("Add subtitle (Ins)"));
-    m_delBtn->setText(tr("— DEL"));    m_delBtn->setToolTip(tr("Delete selected (Del)"));
-    m_splitBtn->setText(tr("SPLIT"));   m_splitBtn->setToolTip(tr("Split at midpoint"));
-    m_mergeBtn->setText(tr("MERGE"));   m_mergeBtn->setToolTip(tr("Merge selected rows"));
-    m_upBtn->setText(tr("↑ UP"));         m_upBtn->setToolTip(tr("Move up"));
-    m_downBtn->setText(tr("↓ DOWN"));     m_downBtn->setToolTip(tr("Move down"));
-    m_shiftBtn->setText(tr("SHIFT"));   m_shiftBtn->setToolTip(tr("Shift all timecodes by offset"));
-    m_searchBtn->setText(tr("SEARCH")); m_searchBtn->setToolTip(tr("Search text (Ctrl+F)"));
-    m_replaceBtn->setText(tr("REPLACE")); m_replaceBtn->setToolTip(tr("Find & Replace (Ctrl+H)"));
-    m_correctBtn->setText(tr("AI 校正")); m_correctBtn->setToolTip(tr("AI subtitle correction"));
-    m_table->setHorizontalHeaderLabels({tr("№"), tr("IN —"), tr("OUT —"), tr("TEXT"), tr("TRANSLATION")});
+    m_addBtn->setText(tr("Add"));       m_addBtn->setToolTip(tr("Add subtitle (Ins)"));
+    m_delBtn->setText(tr("Delete"));    m_delBtn->setToolTip(tr("Delete selected (Del)"));
+    m_splitBtn->setText(tr("Split"));   m_splitBtn->setToolTip(tr("Split at midpoint"));
+    m_mergeBtn->setText(tr("Merge"));   m_mergeBtn->setToolTip(tr("Merge selected rows"));
+    m_upBtn->setText(tr("Up"));         m_upBtn->setToolTip(tr("Move up"));
+    m_downBtn->setText(tr("Down"));     m_downBtn->setToolTip(tr("Move down"));
+    m_shiftBtn->setText(tr("Shift"));   m_shiftBtn->setToolTip(tr("Shift all timecodes by offset"));
+    m_searchBtn->setText(tr("Search")); m_searchBtn->setToolTip(tr("Search text (Ctrl+F)"));
+    m_replaceBtn->setText(tr("Replace")); m_replaceBtn->setToolTip(tr("Find & Replace (Ctrl+H)"));
+    m_correctBtn->setText(tr("AI correct")); m_correctBtn->setToolTip(tr("AI subtitle correction"));
+    m_table->setHorizontalHeaderLabels({tr("#"), tr("Start"), tr("End"), tr("Subtitle"), tr("Translation")});
+    if (m_emptyTitle) m_emptyTitle->setText(tr("No subtitles yet"));
+    if (m_emptyHint) m_emptyHint->setText(tr("Transcribe your video, import an SRT, or add a cue."));
 }
 
 void SubtitleEditor::setModel(SubtitleModel *model) {
@@ -170,6 +195,8 @@ void SubtitleEditor::setModel(SubtitleModel *model) {
 
 void SubtitleEditor::refreshTable() {
     if (!m_model) return;
+    const int selectedRow = m_table->currentRow();
+    const int scrollValue = m_table->verticalScrollBar() ? m_table->verticalScrollBar()->value() : 0;
     m_updating = true;
     m_table->setRowCount(m_model->rowCount());
     for (int i = 0; i < m_model->rowCount(); ++i) {
@@ -186,6 +213,9 @@ void SubtitleEditor::refreshTable() {
         setCell(4, e.translation);
     }
     m_updating = false;
+    if (selectedRow >= 0 && selectedRow < m_table->rowCount()) m_table->selectRow(selectedRow);
+    if (m_table->verticalScrollBar()) m_table->verticalScrollBar()->setValue(scrollValue);
+    if (m_stack) m_stack->setCurrentWidget(m_model->rowCount() > 0 ? m_table : m_emptyPage);
 }
 
 void SubtitleEditor::highlightAtMs(qint64 posMs) {
@@ -231,26 +261,30 @@ void SubtitleEditor::onCellChanged(int row, int col) {
     if (!item) return;
     auto &e = m_model->entryAt(row);
     if (col == 1 || col == 2) {
-        const qint64 parsed = displayToMs(item->text());
+        bool ok = false;
+        const qint64 parsed = displayToMs(item->text(), &ok);
         const qint64 other = col == 1 ? e.endMs : e.startMs;
-        const bool valid = parsed >= 0 && (col == 1 ? parsed < other : parsed > other);
+        const bool valid = ok && (col == 1 ? parsed < other : parsed > other);
         if (!valid) {
             m_updating = true;
             item->setText(col == 1 ? msToDisplay(e.startMs) : msToDisplay(e.endMs));
             m_updating = false;
             QMessageBox::warning(this, tr("Invalid timecode"),
-                tr("The start time must be before the end time, and the timecode must be valid."));
+                tr("Use mm:ss.mmm or hh:mm:ss.mmm. The start must be before the end."));
             return;
         }
+        m_model->beginTimelineEdit();
         m_updating = true;
         if (col == 1) e.startMs = parsed;
         else          e.endMs = parsed;
     } else if (col == 3) {
+        m_model->beginTimelineEdit();
         m_updating = true;
         const QString oldText = e.text;
         e.text = item->text();
         LearnedTerms::recordObservation(oldText, e.text);
     } else if (col == 4) {
+        m_model->beginTimelineEdit();
         m_updating = true;
         const QString oldText = e.translation;
         e.translation = item->text();
@@ -279,7 +313,7 @@ void SubtitleEditor::onAdd() {
             const auto &last = m_model->entryAt(m_model->rowCount()-1);
             e.startMs = last.endMs; e.endMs = e.startMs + 2000;
         } else { e.startMs = 0; e.endMs = 2000; }
-        m_model->appendEntry(e);
+        m_model->insertEntry(m_model->rowCount(), e);
     }
 }
 

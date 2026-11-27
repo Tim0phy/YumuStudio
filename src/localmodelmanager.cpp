@@ -1,849 +1,312 @@
 #include "localmodelmanager.h"
-#include "archiveutil.h"
-#include "downloadjob.h"
+
 #include "appconfig.h"
+#include "downloadjob.h"
+#include "releaseresolver.h"
 #include "securitypolicy.h"
-#include <QNetworkAccessManager>
-#include <QNetworkProxy>
-#include <QNetworkReply>
-#include <QNetworkRequest>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QVersionNumber>
-#include <QStandardPaths>
-#include <QDir>
-#include <QDirIterator>
-#include <QFile>
-#include <QFileInfo>
-#include <QProcess>
-#include <QTemporaryDir>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkProxy>
+#include <QNetworkRequest>
 #include <QRegularExpression>
-#include <QTimer>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QThread>
 
-
-// Matches a Windows drive-letter path prefix (e.g. "C:\\"). Compiled once instead of
-// per-file at every download step.
-static const QRegularExpression kDriveLetterRe(QStringLiteral("^[A-Za-z]:"));
-
-static LocalModelFile hf(const QString &repo, const QString &file, const QString &sha256 = QString()) {
-    LocalModelFile result;
-    result.relativePath = file;
-    result.url = QUrl(QString("https://huggingface.co/%1/resolve/main/%2?download=true").arg(repo, file));
-    result.sha256 = sha256;
-    // The parameter-free URL follows the same immutable revision path but
-    // avoids download-manager quirks or a stale query-string route.
-    result.mirrors << QUrl(QString("https://huggingface.co/%1/resolve/main/%2").arg(repo, file));
-    return result;
-}
-
-static bool isSafeArchiveMember(const QString &member) {
-    return ArchiveUtil::isSafeMemberName(member);
-}
-
-// ---------------------------------------------------------------------------
-// File-system job: import / publish-extracted / remove
-// ---------------------------------------------------------------------------
-// These operations move GB-scale payloads. Measured on the reference machine: a
-// 600 MB / 401-file import took ~1.5 s in the UI thread (a 3 GB model scales to
-// seconds, and tens of seconds on slower media). The work below is shared by the
-// blocking entry points and by ModelFileWorker, which runs it on its own thread.
 namespace {
-
-bool copyModelFolder(const LocalModelSpec &spec, const QString &source, const QString &root, QString *error)
+QString cleanSha(const QString &value)
 {
-    const QDir sourceDir(source);
-    if (!sourceDir.exists()) {
-        if (error) *error = LocalModelManager::tr("Source folder does not exist.");
-        return false;
-    }
-    const QString destination = LocalModelManager::modelDir(spec.engine, spec.id, root);
-    QDir().mkpath(destination);
-    QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
-    while (files.hasNext()) {
-        const QString sourceFile = files.next();
-        // R-04: reject symbolic links so import cannot point at system files.
-        if (QFileInfo(sourceFile).isSymLink()) {
-            if (error) *error = LocalModelManager::tr("Imported folder contains a symbolic link, which is not allowed: %1").arg(sourceFile);
-            return false;
-        }
-        const QString relative = sourceDir.relativeFilePath(sourceFile);
-        // SECURITY: block directory traversal via junctions or malicious relative paths.
-        if (SecurityPolicy::hasParentReference(relative) ||
-            !SecurityPolicy::isPathInsideDirectory(sourceFile, source)) {
-            if (error) *error = LocalModelManager::tr("Imported folder contains an unsafe path: %1").arg(relative);
-            return false;
-        }
-        const QString target = QDir(destination).filePath(relative);
-        QDir().mkpath(QFileInfo(target).absolutePath());
-        QFile::remove(target);
-        if (!QFile::copy(sourceFile, target)) {
-            if (error) *error = LocalModelManager::tr("Cannot copy model file: %1").arg(relative);
-            return false;
-        }
-    }
-    return true;
+    const QString sha = value.trimmed().toLower();
+    return QRegularExpression(QStringLiteral("^[0-9a-f]{64}$")).match(sha).hasMatch() ? sha : QString();
 }
-
-// Copies every member of an extracted staging directory into the model
-// directory. Split out of the extraction handler so the same bytes can be moved
-// on a worker thread; the security checks are unchanged.
-bool publishExtractedFiles(const QString &stagingPath, const QString &destination, QString *error)
-{
-    QDirIterator extracted(stagingPath, QDir::Files, QDirIterator::Subdirectories);
-    while (extracted.hasNext()) {
-        const QString source = extracted.next();
-        if (QFileInfo(source).isSymLink()) {
-            if (error) *error = LocalModelManager::tr("The model archive contains a symbolic link, which is not allowed.");
-            return false;
-        }
-        const QString relative = QDir(stagingPath).relativeFilePath(source);
-        // SECURITY: block traversal out of the staging directory.
-        if (SecurityPolicy::hasParentReference(relative) ||
-            !SecurityPolicy::isPathInsideDirectory(source, stagingPath)) {
-            if (error) *error = LocalModelManager::tr("The extracted archive contains an unsafe path: %1").arg(relative);
-            return false;
-        }
-        const QString target = QDir(destination).filePath(relative);
-        QDir().mkpath(QFileInfo(target).absolutePath());
-        QFile::remove(target);
-        if (!QFile::copy(source, target)) {
-            if (error) *error = LocalModelManager::tr("Could not finalize extracted model file: %1").arg(relative);
-            return false;
-        }
-    }
-    return true;
-}
-
 } // namespace
 
-// One file-system job on the worker thread. The owning manager keeps the thread
-// alive and decides what a completed job means, so this class only reports the
-// outcome of the bytes it moved.
-class ModelFileWorker : public QObject {
-    Q_OBJECT
-public:
-    enum class Kind { Import, Finalize, Remove };
-
-    Kind kind = Kind::Import;
-    LocalModelSpec spec;
-    QString source;        // Import: folder the model is copied from
-    QString root;          // Import / Remove: model root
-    QTemporaryDir *stagingDir = nullptr;   // Finalize: owned; removed when the job ends
-    QString archivePath;   // Finalize: archive deleted once publishing is done
-
-public slots:
-    void run() {
-        bool ok = false;
-        QString error;
-        switch (kind) {
-        case Kind::Import:
-            ok = copyModelFolder(spec, source, root, &error)
-                 && LocalModelManager::isInstalled(spec, root);
-            if (!ok && error.isEmpty())
-                error = tr("Imported folder is missing required model files.");
-            break;
-        case Kind::Finalize: {
-            const QString stagingPath = stagingDir ? stagingDir->path() : QString();
-            const QString destination = LocalModelManager::modelDir(spec.engine, spec.id, root);
-            ok = publishExtractedFiles(stagingPath, destination, &error);
-            // The archive is dropped either way, matching the previous behaviour.
-            QFile::remove(archivePath);
-            // Verifying the required files walks the model directory: also file
-            // work, so it stays on this thread.
-            if (ok) ok = LocalModelManager::isInstalled(spec, root);
-            if (!ok && error.isEmpty())
-                error = tr("Download completed but required model files are missing.");
-            // Owned by this job: dropping it here deletes the staging tree on the
-            // worker thread instead of stalling the UI thread with a second
-            // GB-scale delete.
-            delete stagingDir;
-            stagingDir = nullptr;
-            break;
-        }
-        case Kind::Remove:
-            ok = QDir(LocalModelManager::modelDir(spec.engine, spec.id, root)).removeRecursively();
-            if (!ok) error = tr("Could not delete the model folder.");
-            break;
-        }
-        emit done(ok, error);
-    }
-
-signals:
-    void done(bool ok, const QString &error);
-};
-
-LocalModelManager::LocalModelManager(QObject *parent)
-    : QObject(parent), m_network(new QNetworkAccessManager(this)) {
-    // Ensure the application-wide proxy settings are respected.  A fresh
-    // QNetworkAccessManager inherits the application proxy by default, but
-    // explicit application-proxy mode makes the behavior robust against Qt
-    // defaults changing or the dialog being constructed before the proxy is set.
+LocalModelManager::LocalModelManager(QObject *parent) : QObject(parent)
+{
+    m_network = new QNetworkAccessManager(this);
     m_network->setProxy(QNetworkProxy::applicationProxy());
-}
-
-QList<LocalModelSpec> LocalModelManager::catalog() {
-    const auto cw = [](const QString &id, const QString &name, const QString &desc, const QString &file,
-                       const QString &size, int speed, int accuracy, const QStringList &tags = QStringList()) {
-        LocalModelSpec spec{"whisper.cpp", id, name, desc, {}, file, {file}, false};
-        spec.category = accuracy >= 5 ? "高精度檔" : (accuracy >= 4 ? "均衡檔" : "快速檔");
-        spec.sizeLabel = size;
-        spec.speedScore = speed;
-        spec.accuracyScore = accuracy;
-        spec.tags = tags;
-        return spec;
-    };
-    QList<LocalModelSpec> result = {
-        cw("tiny", "tiny", "最快出結果，準確度一般", "ggml-tiny.bin", "~75 MB", 5, 2),
-        cw("base", "base", "比 tiny 準確一點，依然很快", "ggml-base.bin", "~145 MB", 4, 3),
-        cw("small", "small", "速度與準確度的入門平衡點", "ggml-small.bin", "~466 MB", 3, 4),
-        cw("medium", "medium", "大多數人的最佳選擇，中文效果好", "ggml-medium.bin", "~1.5 GB", 2, 5, {"推薦"}),
-        cw("large-v3-turbo", "large-v3-turbo", "精度接近頂級，速度更快", "ggml-large-v3-turbo.bin", "~1.6 GB", 3, 5, {"推薦"}),
-        cw("large-v3", "large-v3", "頂級精度，速度最慢", "ggml-large-v3.bin", "~3 GB", 1, 5)
-    };
-    for (auto &spec : result)
-        spec.files = {hf("ggerganov/whisper.cpp", spec.archiveName)};
-
-    const auto fw = [](const QString &id, const QString &name, const QString &desc, const QString &repo,
-                       const QString &size, int speed, int accuracy, const QStringList &tags = QStringList(),
-                       const QString &vocabFile = "vocabulary.json", bool hasPreprocessor = true) {
-        QList<LocalModelFile> urls;
-        urls << hf(repo, "config.json") << hf(repo, "model.bin")
-             << hf(repo, "tokenizer.json") << hf(repo, vocabFile);
-        if (hasPreprocessor) urls << hf(repo, "preprocessor_config.json");
-        const QStringList requiredFiles = {"config.json", "model.bin", "tokenizer.json", vocabFile};
-        LocalModelSpec spec{"faster-whisper", id, name, desc, urls, {}, requiredFiles, false};
-        spec.category = accuracy >= 5 ? "高精度檔" : (accuracy >= 4 ? "均衡檔" : "快速檔");
-        spec.sizeLabel = size;
-        spec.speedScore = speed;
-        spec.accuracyScore = accuracy;
-        spec.tags = tags;
-        return spec;
-    };
-    result << fw("tiny", "tiny", "最快出結果，準確度一般", "Systran/faster-whisper-tiny", "~75 MB", 5, 2, {}, "vocabulary.txt", false);
-    result << fw("base", "base", "比 tiny 準一些，依然很快", "Systran/faster-whisper-base", "~145 MB", 4, 3, {}, "vocabulary.txt", false);
-    result << fw("distil-small.en", "distil-small.en", "蒸餾版 small，僅英文", "Systran/faster-distil-whisper-small.en", "~166 MB", 5, 4, {"Distil", "僅英文"});
-    result << fw("small", "small", "速度與準確度的入門平衡點", "Systran/faster-whisper-small", "~466 MB", 3, 4, {}, "vocabulary.txt", false);
-    result << fw("medium", "medium", "大多數人的最佳選擇，中文效果好", "Systran/faster-whisper-medium", "~1.5 GB", 2, 5, {}, "vocabulary.txt", false);
-    result << fw("distil-medium.en", "distil-medium.en", "蒸餾版 medium，僅英文", "Systran/faster-distil-whisper-medium.en", "~394 MB", 4, 4, {"Distil", "僅英文"});
-    result << fw("large-v3-turbo", "large-v3-turbo", "精度接近頂級，速度不錯", "deepdml/faster-whisper-large-v3-turbo-ct2", "~1.6 GB", 3, 5, {"推薦"});
-    result << fw("large-v3", "large-v3", "頂級精度，速度最慢", "Systran/faster-whisper-large-v3", "~3 GB", 1, 5);
-    result << fw("distil-large-v3", "distil-large-v3", "蒸餾版 large-v3，體積更小", "Systran/faster-distil-whisper-large-v3", "~756 MB", 4, 5, {"Distil"});
-
-    LocalModelSpec sense{"FunASR", "sensevoice-small", "SenseVoice Small", "中文及多語言識別",
-        {hf("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "model.int8.onnx"),
-         hf("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "tokens.txt")}, {},
-        {"model.int8.onnx", "tokens.txt"}, false};
-    sense.category = "均衡檔"; sense.sizeLabel = "~230 MB"; sense.speedScore = 4; sense.accuracyScore = 4;
-    result << sense;
-    LocalModelSpec funasrFolder{"FunASR", "paraformer-zh", "Paraformer 中文", "中文識別模型，支援一鍵下載與資料夾匯入",
-        {hf("funasr/paraformer-zh", "model.pt"),
-         hf("funasr/paraformer-zh", "config.yaml"),
-         hf("funasr/paraformer-zh", "configuration.json"),
-         hf("funasr/paraformer-zh", "tokens.json"),
-         hf("funasr/paraformer-zh", "seg_dict"),
-         hf("funasr/paraformer-zh", "am.mvn")}, {}, {"model.pt"}, false};
-    funasrFolder.category = "高精度檔"; funasrFolder.sizeLabel = "~880 MB"; funasrFolder.speedScore = 3; funasrFolder.accuracyScore = 5; funasrFolder.tags = {};
-    result << funasrFolder;
-    LocalModelSpec seaco{"FunASR", "seaco-paraformer-large", "SeACo-Paraformer Large", "熱詞定制中英文模型，支援熱詞偏置與大詞庫檢索",
-        {{"model.pt", QUrl("https://www.modelscope.cn/models/iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/resolve/master/model.pt")},
-         {"configuration.json", QUrl("https://www.modelscope.cn/models/iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/resolve/master/configuration.json")},
-         {"config.yaml", QUrl("https://www.modelscope.cn/models/iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/resolve/master/config.yaml")},
-         {"tokens.txt", QUrl("https://www.modelscope.cn/models/iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/resolve/master/tokens.txt")}}, {}, {"model.pt", "tokens.txt"}, false};
-    seaco.category = "高精度檔"; seaco.sizeLabel = "~1.1 GB"; seaco.speedScore = 3; seaco.accuracyScore = 5; seaco.tags = {"推薦", "熱詞"};
-    result << seaco;
-    result << LocalModelSpec{"Fun-ASR-Nano", "fun-asr-nano-2512", "Fun-ASR-Nano-2512", "800M LLM 熱詞定制模型，中文/英文/日文及方言（支援一鍵下載與資料夾匯入）",
-        {hf("FunAudioLLM/Fun-ASR-Nano-2512", "model.pt"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "config.yaml"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "configuration.json"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "multilingual.tiktoken"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "Qwen3-0.6B/config.json"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "Qwen3-0.6B/tokenizer.json"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "Qwen3-0.6B/tokenizer_config.json"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "Qwen3-0.6B/vocab.json"),
-         hf("FunAudioLLM/Fun-ASR-Nano-2512", "Qwen3-0.6B/merges.txt"),
-         {"tokenizer.json", QUrl("https://huggingface.co/FunAudioLLM/Fun-ASR-Nano-2512/resolve/main/Qwen3-0.6B/tokenizer.json?download=true")}}, {}, {"model.pt"}, false};
-    result.last().category = "高精度檔"; result.last().sizeLabel = "~2.0 GB"; result.last().speedScore = 3; result.last().accuracyScore = 5; result.last().tags = {"推薦", "熱詞"};
-    result << LocalModelSpec{"Fun-ASR-Nano", "fun-asr-nano-mlt-2512", "Fun-ASR-Nano-MLT-2512", "31 語言多語言熱詞模型（支援一鍵下載與資料夾匯入）",
-        {hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "model.pt"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "config.yaml"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "configuration.json"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "multilingual.tiktoken"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Qwen3-0.6B/config.json"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Qwen3-0.6B/tokenizer.json"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Qwen3-0.6B/tokenizer_config.json"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Qwen3-0.6B/vocab.json"),
-         hf("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Qwen3-0.6B/merges.txt"),
-         {"tokenizer.json", QUrl("https://huggingface.co/FunAudioLLM/Fun-ASR-MLT-Nano-2512/resolve/main/Qwen3-0.6B/tokenizer.json?download=true")}}, {}, {"model.pt"}, false};
-    result.last().category = "高精度檔"; result.last().sizeLabel = "~2.0 GB"; result.last().speedScore = 2; result.last().accuracyScore = 5; result.last().tags = {"熱詞"};
-
-    result << LocalModelSpec{"Qwen3-ASR", "qwen3-asr-0.6b", "Qwen3-ASR 0.6B",
-        "多語言本地 ASR 模型",
-        {
-            {"conv_frontend.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_0.6B/conv_frontend.onnx")},
-            {"encoder.int8.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_0.6B/encoder.int8.onnx")},
-            {"decoder.int8.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_0.6B/decoder.int8.onnx")},
-            {"tokenizer/vocab.json", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/vocab.json")},
-            {"tokenizer/merges.txt", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/merges.txt")},
-            {"tokenizer/tokenizer_config.json", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/tokenizer_config.json")}
-        }, {}, {"conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/tokenizer_config.json"}, false};
-    result.last().category = "均衡檔"; result.last().sizeLabel = "~1.2 GB"; result.last().speedScore = 3; result.last().accuracyScore = 5;
-    LocalModelSpec qwenLarge{"Qwen3-ASR", "qwen3-asr-1.7b", "Qwen3-ASR 1.7B", "更高精度的多語言模型（支援一鍵下載與資料夾匯入）",
-        {
-            {"conv_frontend.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_1.7B/conv_frontend.onnx")},
-            {"encoder.int8.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_1.7B/encoder.int8.onnx")},
-            {"decoder.int8.onnx", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/model_1.7B/decoder.int8.onnx")},
-            {"tokenizer/vocab.json", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/vocab.json")},
-            {"tokenizer/merges.txt", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/merges.txt")},
-            {"tokenizer/tokenizer_config.json", QUrl("https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/master/tokenizer/tokenizer_config.json")}
-        }, {}, {"conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx",
-                 "tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/tokenizer_config.json"}, false};
-    qwenLarge.category = "高精度檔"; qwenLarge.sizeLabel = "~3.2 GB"; qwenLarge.speedScore = 2; qwenLarge.accuracyScore = 5; qwenLarge.tags = {};
-    result << qwenLarge;
-    result << LocalModelSpec{"FireRedASR", "fire-red-asr-large-zh-en", "FireRedASR Large",
-        "Chinese and English local ASR model",
-        {hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "encoder.int8.onnx"),
-         hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "decoder.int8.onnx"),
-         hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "tokens.txt")}, {},
-        {"encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"}, false};
-    result.last().category = "高精度檔"; result.last().sizeLabel = "~1.1 GB"; result.last().speedScore = 2; result.last().accuracyScore = 5;
-    LocalModelSpec fireSmall{"FireRedASR", "fire-red-asr-small-zh-en", "FireRedASR Small", "較快的中英語音識別模型（支援一鍵下載與資料夾匯入）",
-        {hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "encoder.int8.onnx"),
-         hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "decoder.int8.onnx"),
-         hf("csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16", "tokens.txt")}, {}, {"encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"}, false};
-    fireSmall.category = "均衡檔"; fireSmall.sizeLabel = "~1.1 GB"; fireSmall.speedScore = 4; fireSmall.accuracyScore = 4; fireSmall.tags = {};
-    result << fireSmall;
-    result << LocalModelSpec{"Parakeet", "parakeet-tdt-0.6b-v3", "NVIDIA Parakeet TDT",
-        "Fast multilingual local model", {}, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        {"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"}, true};
-    result.last().files = {{result.last().archiveName, QUrl("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2")}};
-    result.last().category = "均衡檔"; result.last().sizeLabel = "~600 MB"; result.last().speedScore = 5; result.last().accuracyScore = 4;
-    LocalModelSpec parakeetLarge{"Parakeet", "parakeet-tdt-1.1b", "NVIDIA Parakeet TDT 1.1B", "更高精度版本（支援一鍵下載與資料夾匯入）",
-        {}, "sherpa-onnx-nemo-parakeet-tdt-1.1b-int8.tar.bz2",
-        {"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"}, true};
-    parakeetLarge.files = {{parakeetLarge.archiveName, QUrl("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-1.1b-int8.tar.bz2")}};
-    parakeetLarge.category = "高精度檔"; parakeetLarge.sizeLabel = "~1.2 GB"; parakeetLarge.speedScore = 3; parakeetLarge.accuracyScore = 5; parakeetLarge.tags = {};
-    result << parakeetLarge;
-    if (AppConfig::instance().system.language == "en") {
-        for (auto &spec : result) {
-            spec.category = spec.accuracyScore >= 5 ? "High accuracy" : (spec.accuracyScore >= 4 ? "Balanced" : "Fast");
-            for (auto &tag : spec.tags) {
-                if (tag == "推薦") tag = "Recommended";
-                else if (tag == "資料夾匯入") tag = "Folder import";
-                else if (tag == "僅英文") tag = "English only";
-            }
-            if (spec.sizeLabel == "資料夾匯入") spec.sizeLabel = "Folder import";
-            if (spec.engine == "FunASR" && spec.id == "paraformer-zh") spec.name = "Paraformer Chinese";
-            if (spec.engine == "whisper.cpp" || spec.engine == "faster-whisper") {
-                if (spec.id == "tiny") spec.description = "Fastest results, general accuracy";
-                else if (spec.id == "base") spec.description = "More accurate than tiny, still very fast";
-                else if (spec.id == "small") spec.description = "A balanced starting point for speed and accuracy";
-                else if (spec.id == "medium") spec.description = "A popular choice with good Chinese recognition";
-                else if (spec.id == "large-v3-turbo") spec.description = "Near-top accuracy with faster processing";
-                else if (spec.id == "large-v3") spec.description = "Top accuracy with the slowest processing";
-                else if (spec.id == "distil-small.en") spec.description = "Distilled small model for English only";
-                else if (spec.id == "distil-medium.en") spec.description = "Distilled medium model for English only";
-                else if (spec.id == "distil-large-v3") spec.description = "Distilled large-v3 model with a smaller footprint";
-            } else if (spec.engine == "FunASR") {
-                if (spec.id == "sensevoice-small") spec.description = "Chinese and multilingual recognition";
-                else if (spec.id == "paraformer-zh") spec.description = "Chinese recognition model with one-click download and folder import";
-                else if (spec.id == "seaco-paraformer-large") spec.description = "Hotword-customizable Chinese/English model with one-click download and folder import";
-                else spec.description = "Chinese model with one-click download and folder import";
-            } else if (spec.engine == "Fun-ASR-Nano") {
-                spec.description = spec.id == "fun-asr-nano-2512"
-                    ? "800M LLM hotword model (Chinese/English/Japanese dialects) with one-click download and folder import"
-                    : "31-language multilingual hotword model with one-click download and folder import";
-            } else if (spec.engine == "Qwen3-ASR") {
-                spec.description = spec.id == "qwen3-asr-1.7b"
-                    ? "Higher-accuracy multilingual model with one-click download and folder import"
-                    : "Multilingual local ASR model";
-            } else if (spec.engine == "FireRedASR") {
-                spec.description = spec.id == "fire-red-asr-small-zh-en"
-                    ? "Fast Chinese and English model with one-click download and folder import"
-                    : "Chinese and English local ASR model";
-            } else if (spec.engine == "Parakeet") {
-                spec.description = spec.id == "parakeet-tdt-1.1b"
-                    ? "Higher-accuracy version with one-click download and folder import"
-                    : "Fast multilingual local model";
-            }
+    m_catalogResolver = new ReleaseResolver(this);
+    connect(m_catalogResolver, &ReleaseResolver::finished, this,
+            [this](bool ok, const QString &, const ReleaseResolver::Asset &asset, const QString &message) {
+        if (!ok) {
+            emit catalogUpdateFinished(false, message);
+            return;
         }
-    }
-    return result;
-}
-
-QList<LocalEngineSpec> LocalModelManager::engines() {
-    QList<LocalEngineSpec> result = {
-        {"whisper.cpp", "whisper.cpp（內置）", "原生 C++ 引擎，支援 GGML 模型與 GPU 加速", "內置", QUrl("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30"), QUrl("https://github.com/ggml-org/whisper.cpp/releases")},
-        {"faster-whisper", "faster-whisper", "基於 CTranslate2，速度快，支援 NVIDIA CUDA", "未安裝", QUrl("https://api.github.com/repos/SYSTRAN/faster-whisper/releases?per_page=30"), QUrl("https://github.com/SYSTRAN/faster-whisper/releases")},
-        {"FunASR", "FunASR", "中文與多語言本地語音識別引擎（SeACo-Paraformer 熱詞）", "未安裝", QUrl("https://api.github.com/repos/modelscope/FunASR/releases?per_page=30"), QUrl("https://github.com/modelscope/FunASR/releases")},
-        {"Fun-ASR-Nano", "Fun-ASR-Nano", "FunAudioLLM 800M LLM 熱詞定制引擎", "未安裝", QUrl("https://api.github.com/repos/FunAudioLLM/Fun-ASR/releases?per_page=30"), QUrl("https://github.com/FunAudioLLM/Fun-ASR/releases")},
-        {"Qwen3-ASR", "Qwen3-ASR", "多語言本地 ASR 模型，支援資料夾匯入", "未安裝", QUrl("https://api.github.com/repos/QwenLM/Qwen3-ASR/releases?per_page=30"), QUrl("https://github.com/QwenLM/Qwen3-ASR/releases")},
-        {"FireRedASR", "FireRedASR", "中文及英文語音識別模型", "未安裝", QUrl("https://api.github.com/repos/FireRedTeam/FireRedASR/releases?per_page=30"), QUrl("https://github.com/FireRedTeam/FireRedASR/releases")},
-        {"Parakeet", "Parakeet", "NVIDIA 多語言高效能語音識別模型", "未安裝", QUrl("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=30"), QUrl("https://github.com/k2-fsa/sherpa-onnx/releases")}
-    };
-    if (AppConfig::instance().system.language == "en") {
-        result[0].name = "whisper.cpp (built-in)";
-        result[0].description = "Native C++ engine with GGML models and GPU acceleration";
-        result[0].installedVersion = "Built-in";
-        result[1].description = "CTranslate2-based engine with fast processing and NVIDIA CUDA support";
-        result[1].installedVersion = "Not installed";
-        result[2].description = "Chinese and multilingual local speech recognition engine (SeACo-Paraformer hotwords)";
-        result[2].installedVersion = "Not installed";
-        result[3].description = "FunAudioLLM 800M LLM hotword customization engine";
-        result[3].installedVersion = "Not installed";
-        result[4].description = "Multilingual local ASR models with folder import support";
-        result[4].installedVersion = "Not installed";
-        result[5].description = "Chinese and English speech recognition models";
-        result[5].installedVersion = "Not installed";
-        result[6].description = "High-performance NVIDIA multilingual speech recognition models";
-        result[6].installedVersion = "Not installed";
-    }
-    return result;
-}
-
-QStringList LocalModelManager::supportedLanguageCodes(const QString &engine, const QString &modelId) {
-    const QStringList whisperLanguages = {
-        "zh", "en", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
-        "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
-        "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
-        "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
-        "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
-        "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha",
-        "ba", "jw", "su", "yue"
-    };
-    const QString normalizedEngine = engine.trimmed().toLower();
-    const QString normalizedModel = modelId.trimmed().toLower();
-
-    if (normalizedEngine == "faster-whisper" && normalizedModel.endsWith(".en"))
-        return {"en"};
-    if (normalizedEngine == "funasr") {
-        if (normalizedModel == "sensevoice-small") return {"zh", "yue", "en", "ja", "ko"};
-        if (normalizedModel == "seaco-paraformer-large") return {"zh", "en"};
-        return {"zh"};
-    }
-    if (normalizedEngine == "fun-asr-nano") {
-        if (normalizedModel == "fun-asr-nano-mlt-2512") return {"zh", "en", "yue", "ja", "ko", "vi", "id", "th", "ms", "fil", "ar", "hi"};
-        return {"zh", "en", "ja", "yue"};
-    }
-    if (normalizedEngine == "fireredasr") return {"zh", "en"};
-    if (normalizedEngine == "parakeet") {
-        // Parakeet TDT v3 is trained for European languages, not Whisper's
-        // multilingual language set. Keeping unsupported languages here
-        // makes the UI accept requests that the model cannot recognize.
-        return {"en", "de", "es", "fr", "it", "pt", "pl", "nl", "cs", "uk",
-                "ru", "ro", "bg", "hr", "sk", "sl", "sv", "da", "fi", "no",
-                "el", "hu", "et", "lv", "lt"};
-    }
-    if (normalizedEngine == "qwen3-asr") return whisperLanguages;
-    return whisperLanguages;
-}
-
-QString LocalModelManager::languageDisplayName(const QString &code) {
-    static const QHash<QString, QString> names = {
-        {"auto", "自動檢測"}, {"zh", "中文"}, {"en", "English"}, {"de", "Deutsch"}, {"es", "Español"},
-        {"ru", "Русский"}, {"ko", "한국어"}, {"fr", "Français"}, {"ja", "日本語"}, {"pt", "Português"},
-        {"tr", "Türkçe"}, {"pl", "Polski"}, {"ca", "Català"}, {"nl", "Nederlands"}, {"ar", "العربية"},
-        {"sv", "Svenska"}, {"it", "Italiano"}, {"id", "Bahasa Indonesia"}, {"hi", "हिन्दी"}, {"fi", "Suomi"},
-        {"vi", "Tiếng Việt"}, {"he", "עברית"}, {"uk", "Українська"}, {"el", "Ελληνικά"}, {"ms", "Bahasa Melayu"},
-        {"cs", "Čeština"}, {"ro", "Română"}, {"da", "Dansk"}, {"hu", "Magyar"}, {"ta", "தமிழ்"},
-        {"no", "Norsk"}, {"th", "ไทย"}, {"ur", "اردو"}, {"hr", "Hrvatski"}, {"bg", "Български"},
-        {"lt", "Lietuvių"}, {"la", "Latine"}, {"mi", "Māori"}, {"ml", "മലയാളം"}, {"cy", "Cymraeg"},
-        {"sk", "Slovenčina"}, {"te", "తెలుగు"}, {"fa", "فارسی"}, {"lv", "Latviešu"}, {"bn", "বাংলা"},
-        {"sr", "Српски"}, {"az", "Azərbaycanca"}, {"sl", "Slovenščina"}, {"kn", "ಕನ್ನಡ"}, {"et", "Eesti"},
-        {"mk", "Македонски"}, {"br", "Brezhoneg"}, {"eu", "Euskara"}, {"is", "Íslenska"}, {"hy", "Հայերեն"},
-        {"ne", "नेपाली"}, {"mn", "Монгол"}, {"bs", "Bosanski"}, {"kk", "Қазақша"}, {"sq", "Shqip"},
-        {"sw", "Kiswahili"}, {"gl", "Galego"}, {"mr", "मराठी"}, {"pa", "ਪੰਜਾਬੀ"}, {"si", "සිංහල"},
-        {"km", "ខ្មែរ"}, {"sn", "ChiShona"}, {"yo", "Yorùbá"}, {"so", "Soomaali"}, {"af", "Afrikaans"},
-        {"oc", "Occitan"}, {"ka", "ქართული"}, {"be", "Беларуская"}, {"tg", "Тоҷикӣ"}, {"sd", "سنڌي"},
-        {"gu", "ગુજરાતી"}, {"am", "አማርኛ"}, {"yi", "ייִדיש"}, {"lo", "ລາວ"}, {"uz", "Oʻzbekcha"},
-        {"fo", "Føroyskt"}, {"ht", "Kreyòl ayisyen"}, {"ps", "پښتو"}, {"tk", "Türkmençe"}, {"nn", "Nynorsk"},
-        {"mt", "Malti"}, {"sa", "संस्कृतम्"}, {"lb", "Lëtzebuergesch"}, {"my", "မြန်မာ"}, {"bo", "བོད་ཡིག"},
-        {"tl", "Filipino"}, {"mg", "Malagasy"}, {"as", "অসমীয়া"}, {"tt", "Татарча"}, {"haw", "ʻŌlelo Hawaiʻi"},
-        {"ln", "Lingála"}, {"ha", "Hausa"}, {"ba", "Башҡортса"}, {"jw", "Basa Jawa"}, {"su", "Basa Sunda"},
-        {"yue", "廣東話"}
-    };
-    const QString normalized = code.trimmed().toLower();
-    return names.value(normalized, QString("Language (%1)").arg(code.toUpper()));
-}
-
-QString LocalModelManager::defaultRoot() {
-    if (AppConfig::isPortableMode())
-        return QDir(AppConfig::portableRoot()).filePath("models");
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/models";
-}
-QString LocalModelManager::modelDir(const QString &engine, const QString &id, const QString &root) {
-    const QString base = root.isEmpty() ? defaultRoot() : root;
-    return QDir(base).filePath(engine.toLower().replace(" ", "-") + "/" + id);
-}
-bool LocalModelManager::isInstalled(const LocalModelSpec &spec, const QString &root) {
-    const QString dir = modelDir(spec.engine, spec.id, root);
-    for (const auto &file : spec.requiredFiles) if (!QFileInfo::exists(QDir(dir).filePath(file))) return false;
-    return !spec.requiredFiles.isEmpty();
-}
-QString LocalModelManager::installedCacheKey(const QString &engine, const QString &root) const {
-    return engine.trimmed().toLower() + QStringLiteral("|") + root;
-}
-
-QStringList LocalModelManager::installed(const QString &engine, const QString &root) {
-    const QString key = installedCacheKey(engine, root);
-    auto it = m_installedCache.constFind(key);
-    if (it != m_installedCache.constEnd()) return it.value();
-    QStringList out;
-    for (const auto &s : catalog())
-        if (s.engine.compare(engine, Qt::CaseInsensitive) == 0 && isInstalled(s, root))
-            out << s.id;
-    m_installedCache.insert(key, out);
-    return out;
-}
-void LocalModelManager::download(const LocalModelSpec &spec, const QString &root) {
-    // File jobs (import/finalize/remove) touch the same model directory, so a
-    // download must not overlap one.
-    if (m_downloadJob || m_extractProcess || isFileJobBusy()) { emit finished(spec.engine, spec.id, false, tr("Another model download is already running.")); return; }
-    m_current = spec; m_root = root; m_fileIndex = -1; m_doneBytes = 0; m_totalBytes = 0;
-    m_userCancelled = false;
-    const QString destDir = modelDir(spec.engine, spec.id, root);
-    if (!QDir().mkpath(destDir)) {
-        emit finished(spec.engine, spec.id, false,
-                      tr("無法建立模型目錄：%1").arg(QDir::toNativeSeparators(destDir)));
-        return;
-    }
-    m_installedCache.remove(installedCacheKey(spec.engine, root));
-    downloadNext();
-}
-void LocalModelManager::downloadNext() {
-    ++m_fileIndex;
-    if (m_fileIndex >= m_current.files.size()) {
-        if (m_current.archive) {
-            const QString dir = modelDir(m_current.engine, m_current.id, m_root);
-            const QString archive = QDir(dir).filePath(m_current.archiveName);
-            // R-03 slip-guard, run asynchronously: `tar -tf` on a 600 MB+
-            // archive can take tens of seconds, and the former synchronous
-            // validateArchive waited for up to 60 s directly on the UI thread.
-            // tar is required to list (and later extract) the archive. A QProcess that
-            // fails to start only emits errorOccurred(); finished() never arrives, so
-            // m_extractProcess would stay set and EVERY later model download would be
-            // rejected with "Another model download is already running." Pre-check the
-            // tool and handle the start failure explicitly.
-            if (QStandardPaths::findExecutable("tar").isEmpty()) {
-                finish(false, tr("Cannot verify the model archive: no tar executable was found. "
-                                 "Install Windows tar (bsdtar) and retry."));
+        QString sha = cleanSha(asset.sha256);
+        if (sha.isEmpty() && asset.name == QLatin1String("catalog.db")) {
+            // The v0.5.1 catalog is the bundled fallback. A newer database without
+            // a digest is refused rather than installed unverified.
+            sha.clear();
+        }
+        if (sha.isEmpty()) {
+            emit catalogUpdateFinished(false, tr("The catalog update has no trusted SHA-256 digest."));
+            return;
+        }
+        m_catalogTempPath = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+            .filePath(QStringLiteral("yumu-catalog-%1.db").arg(QCoreApplication::applicationPid()));
+        QFile::remove(m_catalogTempPath);
+        m_catalogDownload = new DownloadJob(this);
+        connect(m_catalogDownload, &DownloadJob::finished, this,
+                [this](bool downloadOk, const QString &downloadMessage) {
+            if (m_catalogDownload) { m_catalogDownload->deleteLater(); m_catalogDownload = nullptr; }
+            if (!downloadOk) {
+                emit catalogUpdateFinished(false, downloadMessage);
                 return;
             }
-            QProcess *lister = new QProcess(this);
-            m_extractProcess = lister;
-            lister->setProcessChannelMode(QProcess::SeparateChannels);
-            connect(lister, &QProcess::errorOccurred, this,
-                    [this, lister](QProcess::ProcessError error) {
-                if (error != QProcess::FailedToStart || m_extractProcess != lister) return;
-                m_extractProcess = nullptr;
-                lister->deleteLater();
-                finish(false, tr("Cannot start tar to verify the model archive. "
-                                 "Install Windows tar (bsdtar) and retry."));
-            });
-            lister->start("tar", {"-tf", archive});
-            connect(lister, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, dir, archive, lister](int exitCode, QProcess::ExitStatus) {
-                if (m_extractProcess == lister) m_extractProcess = nullptr;
-                lister->deleteLater();
-                if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
-                bool ok = true;
-                QString err;
-                const QString listing = QString::fromLocal8Bit(lister->readAllStandardOutput());
-                if (exitCode != 0) {
-                    ok = false;
-                    err = tr("Could not read the model archive: %1")
-                        .arg(QString::fromUtf8(lister->readAll()).left(400));
-                } else {
-                    for (const QString &member : listing.split('\n', Qt::SkipEmptyParts)) {
-                        if (!isSafeArchiveMember(member)) {
-                            ok = false;
-                            err = tr("The model archive contains an unsafe path: %1").arg(member.trimmed());
-                            break;
-                        }
-                    }
-                }
-                if (!ok) { finish(false, err); return; }
-                startArchiveExtraction(dir, archive);
-            });
+            QString error;
+            const bool replaced = ModelCatalog::replaceCacheFromFile(m_catalogTempPath, &error);
+            QFile::remove(m_catalogTempPath);
+            emit catalogUpdateFinished(replaced, replaced
+                ? tr("Model catalog updated.") : error);
+        });
+        DownloadJob::Request request;
+        request.destinationPath = m_catalogTempPath;
+        request.sources = {DownloadJob::Source{asset.url.toString(), sha, asset.size}};
+        m_catalogDownload->start(request);
+    });
+}
+
+LocalModelManager::~LocalModelManager()
+{
+    cancel();
+    if (m_fileThread) {
+        m_fileThread->wait(3000);
+    }
+}
+
+QString LocalModelManager::defaultRoot()
+{
+    if (AppConfig::isPortableMode())
+        return QDir(AppConfig::portableRoot()).filePath(QStringLiteral("models"));
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+        .filePath(QStringLiteral("models"));
+}
+
+QString LocalModelManager::modelDir(const QString &variant, const QString &root)
+{
+    const QString base = root.trimmed().isEmpty() ? defaultRoot() : root.trimmed();
+    return QDir(base).filePath(QStringLiteral("transcribe.cpp/") + variant);
+}
+
+QString LocalModelManager::modelPath(const CatalogModel &model, const QString &quant,
+                                     const QString &root)
+{
+    const CatalogQuant q = model.quant(quant);
+    if (q.filename.isEmpty()) return {};
+    return QDir(modelDir(model.variant, root)).filePath(q.filename);
+}
+
+bool LocalModelManager::isInstalled(const CatalogModel &model, const QString &quant,
+                                    const QString &root, QString *path)
+{
+    const QString file = modelPath(model, quant, root);
+    const bool valid = !file.isEmpty() && QFileInfo(file).isFile() && QFileInfo(file).size() > 1024;
+    if (valid && path) *path = file;
+    return valid;
+}
+
+void LocalModelManager::download(const CatalogModel &model, const QString &quant,
+                                 const QString &root)
+{
+    if (isDownloading() || m_fileThread) {
+        emit finished(model.variant, quant, false, tr("Another model operation is already running."));
+        return;
+    }
+    if (model.publishedRepo.isEmpty()) {
+        emit finished(model.variant, quant, false, tr("This model has no published GGUF repository."));
+        return;
+    }
+    const CatalogQuant q = model.quant(quant);
+    if (q.filename.isEmpty()) {
+        emit finished(model.variant, quant, false, tr("Invalid model quantization."));
+        return;
+    }
+    m_model = model;
+    m_quant = quant;
+    m_root = root.trimmed().isEmpty() ? defaultRoot() : root.trimmed();
+    m_destination = modelPath(model, quant, m_root);
+    m_expectedSha.clear();
+    m_expectedSize = q.size;
+
+    const QUrl url(QStringLiteral("https://huggingface.co/api/models/%1/tree/main?recursive=true")
+                       .arg(model.publishedRepo));
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("YumuStudio/3.0"));
+    request.setRawHeader("Accept", "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::UserVerifiedRedirectPolicy);
+    m_reply = m_network->get(request);
+    connect(m_reply, &QNetworkReply::redirected, this, [this](const QUrl &target) {
+        if (m_reply && SecurityPolicy::isAllowedDownloadUrl(m_reply->url().resolved(target)))
+            m_reply->redirectAllowed();
+        else if (m_reply)
+            m_reply->abort();
+    });
+    connect(m_reply, &QNetworkReply::finished, this, [this] {
+        if (!m_reply) return;
+        QNetworkReply *reply = m_reply;
+        m_reply = nullptr;
+        const QByteArray payload = reply->readAll();
+        const bool ok = reply->error() == QNetworkReply::NoError;
+        const QString error = reply->errorString();
+        reply->deleteLater();
+        if (!ok) { fail(tr("Cannot read Hugging Face metadata: %1").arg(error)); return; }
+
+        const QJsonArray entries = QJsonDocument::fromJson(payload).array();
+        const CatalogQuant quant = m_model.quant(m_quant);
+        QString sha;
+        qint64 size = -1;
+        for (const QJsonValue &value : entries) {
+            const QJsonObject item = value.toObject();
+            if (item.value(QStringLiteral("path")).toString() != quant.filename) continue;
+            const QJsonObject lfs = item.value(QStringLiteral("lfs")).toObject();
+            sha = cleanSha(lfs.value(QStringLiteral("oid")).toString());
+            size = item.value(QStringLiteral("size")).toVariant().toLongLong();
+            break;
+        }
+        if (sha.isEmpty()) {
+            fail(tr("Hugging Face did not provide a trusted SHA-256 digest for %1.")
+                     .arg(quant.filename));
             return;
         }
-        finish(isInstalled(m_current, m_root), isInstalled(m_current, m_root) ? tr("Model ready.") : tr("Download completed but required model files are missing.")); return;
-    }
-    const auto &modelFile = m_current.files[m_fileIndex];
-    const QString relative = QDir::fromNativeSeparators(modelFile.relativePath);
-    if (relative.isEmpty() || relative.startsWith('/')
-        || kDriveLetterRe.match(relative).hasMatch()
-        || relative.split('/', Qt::SkipEmptyParts).contains("..")) {
-        finish(false, tr("The model file path is invalid."));
-        return;
-    }
-    const QString path = QDir(modelDir(m_current.engine, m_current.id, m_root)).filePath(relative);
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        finish(false, tr("無法建立模型檔案目錄：%1").arg(QDir::toNativeSeparators(QFileInfo(path).absolutePath())));
-        return;
-    }
-    const auto existingFileValid = [&]() {
-        if (!QFileInfo::exists(path) || QFileInfo(path).size() <= 0) return false;
-        if (modelFile.size >= 0 && QFileInfo(path).size() != modelFile.size) return false;
-        if (!modelFile.sha256.isEmpty()
-            && !SecurityPolicy::verifyFileSha256(path, modelFile.sha256)) return false;
-        return true;
-    };
-    if (existingFileValid()) {
-        m_doneBytes += QFileInfo(path).size();
-        if (m_totalBytes <= m_doneBytes) m_totalBytes = m_doneBytes + 1024;
-        emit progress(m_current.engine, m_current.id, m_doneBytes, qMax<qint64>(m_totalBytes, 1));
-        downloadNext();
-        return;
-    }
-    if (QFileInfo::exists(path) && !modelFile.sha256.isEmpty()) QFile::remove(path);
-
-    QList<DownloadJob::Source> sources;
-    sources << DownloadJob::Source{modelFile.url, modelFile.sha256, modelFile.size};
-    for (const QUrl &mirror : modelFile.mirrors)
-        if (mirror != modelFile.url)
-            sources << DownloadJob::Source{mirror, modelFile.sha256, modelFile.size};
-
-    m_downloadJob = new DownloadJob(this);
-    connect(m_downloadJob, &DownloadJob::progress, this,
-            [this](qint64 received, qint64 total) {
-        if (total > 0 && m_totalBytes < m_doneBytes + total) m_totalBytes = m_doneBytes + total;
-        emit progress(m_current.engine, m_current.id, m_doneBytes + received,
-                      qMax<qint64>(m_totalBytes, 1));
+        startDownload(m_model, m_quant, m_destination, sha, size);
     });
-    connect(m_downloadJob, &DownloadJob::finished, this,
-            [this, path](bool ok, const QString &message) {
-        DownloadJob *job = m_downloadJob;
-        m_downloadJob = nullptr;
-        if (job) job->deleteLater();
-        if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
-        if (!ok) { finish(false, message); return; }
-        m_doneBytes += QFileInfo(path).size();
-        downloadNext();
+}
+
+void LocalModelManager::startDownload(const CatalogModel &model, const QString &quant,
+                                      const QString &destination, const QString &sha256, qint64 size)
+{
+    QDir().mkpath(QFileInfo(destination).absolutePath());
+    m_expectedSha = sha256;
+    m_expectedSize = size;
+    m_download = new DownloadJob(this);
+    connect(m_download, &DownloadJob::progress, this,
+            [this, model, quant](qint64 received, qint64 total) {
+        emit progress(model.variant, quant, received, total);
+    });
+    connect(m_download, &DownloadJob::finished, this,
+            [this, model, quant](bool ok, const QString &message) {
+        if (m_download) { m_download->deleteLater(); m_download = nullptr; }
+        if (!ok) { emit finished(model.variant, quant, false, message); return; }
+        QJsonObject manifest;
+        manifest.insert(QStringLiteral("complete"), true);
+        manifest.insert(QStringLiteral("variant"), model.variant);
+        manifest.insert(QStringLiteral("quant"), quant);
+        manifest.insert(QStringLiteral("file"), QFileInfo(m_destination).fileName());
+        manifest.insert(QStringLiteral("sha256"), m_expectedSha);
+        manifest.insert(QStringLiteral("size"), double(m_expectedSize));
+        QFile file(QDir(QFileInfo(m_destination).absolutePath())
+                       .filePath(quant + QStringLiteral(".json")));
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            file.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
+        emit finished(model.variant, quant, true, tr("Model installed."));
     });
     DownloadJob::Request request;
-    request.destinationPath = path;
-    request.sources = sources;
-    m_downloadJob->start(request);
+    request.destinationPath = destination;
+    request.sources = {DownloadJob::Source{
+        model.downloadUrl(quant), sha256, size}};
+    m_download->start(request);
 }
-void LocalModelManager::startArchiveExtraction(const QString &dir, const QString &archive)
+
+void LocalModelManager::fail(const QString &message)
 {
-    QTemporaryDir *stagingPtr = new QTemporaryDir(QDir(dir).filePath(".extract-XXXXXX"));
-    if (!stagingPtr->isValid()) {
-        delete stagingPtr;
-        finish(false, tr("Could not create a private extraction directory."));
-        return;
-    }
-    m_extractProcess = new QProcess(this);
-    connect(m_extractProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, stagingPtr, archive](int exitCode, QProcess::ExitStatus) {
-        if (exitCode != 0) {
-            const QString err = m_userCancelled
-                ? tr("已由使用者取消。")
-                : tr("Could not extract model archive. Install Windows tar or import the extracted folder.");
-            m_extractProcess = nullptr;
-            delete stagingPtr;
-            QFile::remove(archive);
-            finish(false, err);
-            return;
-        }
-        // Publishing the extracted members is a full copy of the archive content
-        // into the model directory — the same GB-scale file work as importFolder —
-        // so it runs on the file worker instead of here on the UI thread (this
-        // used to block for ~1.5 s on a 600 MB archive). m_extractProcess stays
-        // set until the job settles, which keeps the existing
-        // one-download-at-a-time guard intact.
-        auto *worker = new ModelFileWorker;
-        worker->kind = ModelFileWorker::Kind::Finalize;
-        worker->spec = m_current;
-        worker->root = m_root;
-        worker->stagingDir = stagingPtr;
-        worker->archivePath = archive;
-        connect(worker, &ModelFileWorker::done, this, [this](bool ok, const QString &error) {
-            m_extractProcess = nullptr;
-            if (m_userCancelled) { finish(false, tr("已由使用者取消。")); return; }
-            finish(ok, ok ? tr("Model ready.") : error);
-        });
-        startFileJob(worker);
-    });
-    m_extractProcess->start("tar", {"-xf", archive, "-C", stagingPtr->path(), "--strip-components=1", "--no-same-owner"});
-    // Extraction of a 600 MB+ archive is I/O bound; give it a generous
-    // stall-based window instead of a fixed 30-minute kill. Kill is
-    // fire-and-forget: the finished handler above reports the failure, so the
-    // former kill + waitForFinished(5000) UI-thread wait is unnecessary.
-    QTimer::singleShot(2 * 60 * 60 * 1000, m_extractProcess, [this]() {
-        if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning)
-            m_extractProcess->kill();
-    });
+    emit finished(m_model.variant, m_quant, false, message);
 }
 
-void LocalModelManager::finish(bool ok, const QString &message) {
-    if (!ok) {
-        m_doneBytes = 0;
-        m_totalBytes = 0;
-    }
-    emit progress(m_current.engine, m_current.id, ok ? 1 : 0, 1);
-    m_installedCache.remove(installedCacheKey(m_current.engine, m_root));
-    emit finished(m_current.engine, m_current.id, ok, message);
-}
-void LocalModelManager::fail(const QString &message) {
-    m_doneBytes = 0;
-    m_totalBytes = 0;
-    emit progress(m_current.engine, m_current.id, 0, 1);
-    m_installedCache.remove(installedCacheKey(m_current.engine, m_root));
-    emit finished(m_current.engine, m_current.id, false, message);
-}
-// Cancel must not block: kill() tears the child down asynchronously and the
-// already-connected finished handler settles the download, so the event loop
-// stays responsive (the previous waitForFinished(5000) froze the UI up to 5 s).
-void LocalModelManager::cancel() {
-    m_userCancelled = true;
-    if (m_downloadJob && m_downloadJob->isRunning()) m_downloadJob->cancel();
-    if (m_extractProcess && m_extractProcess->state() != QProcess::NotRunning)
-        m_extractProcess->kill();
-}
-
-// Blocking: deletes a model directory (measured 132 ms for 600 MB on NVMe, far
-// worse on a spinning disk). UI callers must use removeAsync().
-bool LocalModelManager::remove(const LocalModelSpec &spec, const QString &root) {
-    const bool ok = QDir(modelDir(spec.engine, spec.id, root)).removeRecursively();
-    m_installedCache.remove(installedCacheKey(spec.engine, root));
-    return ok;
-}
-
-// Blocking: copies every model file on the calling thread. UI callers must use
-// importFolderAsync().
-bool LocalModelManager::importFolder(const LocalModelSpec &spec, const QString &source, const QString &root, QString *error) {
-    const bool ok = copyModelFolder(spec, source, root, error) && isInstalled(spec, root);
-    if (!ok && error && error->isEmpty())
-        *error = tr("Imported folder is missing required model files.");
-    m_installedCache.remove(installedCacheKey(spec.engine, root));
-    return ok;
-}
-
-void LocalModelManager::startFileJob(ModelFileWorker *worker)
+void LocalModelManager::cancel()
 {
-    auto *thread = new QThread(this);
+    if (m_reply && m_reply->isRunning()) m_reply->abort();
+    if (m_download) m_download->cancel();
+    if (m_catalogDownload) m_catalogDownload->cancel();
+    if (m_catalogResolver) m_catalogResolver->cancel();
+}
+
+void LocalModelManager::startFileJob(QThread *thread)
+{
+    if (!thread) return;
     m_fileThread = thread;
-    worker->moveToThread(thread);
-    connect(thread, &QThread::started, worker, &ModelFileWorker::run);
-    connect(worker, &ModelFileWorker::done, thread, &QThread::quit);
-    // Release the busy state on the job's own completion signal: the thread
-    // object is deleted through deleteLater(), so waiting for that would keep
-    // isFileJobBusy() true for one more event-loop turn after the caller has
-    // already been told the job finished.
-    connect(worker, &ModelFileWorker::done, this, [this] { m_fileThread = nullptr; });
-    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    connect(thread, &QThread::finished, this, [this, thread] {
+        if (m_fileThread == thread) m_fileThread = nullptr;
+        thread->deleteLater();
+    });
     thread->start();
 }
 
-void LocalModelManager::importFolderAsync(const LocalModelSpec &spec, const QString &source, const QString &root)
+void LocalModelManager::removeAsync(const QString &path)
 {
-    if (isFileJobBusy() || m_downloadJob) {
-        emit importFinished(spec.engine, spec.id, false, tr("Another model operation is already running."));
+    if (m_fileThread || isDownloading()) {
+        emit removeFinished(path, false, tr("Another model operation is already running."));
         return;
     }
-    auto *worker = new ModelFileWorker;
-    worker->kind = ModelFileWorker::Kind::Import;
-    worker->spec = spec;
-    worker->source = source;
-    worker->root = root;
-    connect(worker, &ModelFileWorker::done, this, [this, spec, root](bool ok, const QString &error) {
-        // The cache lives on this thread, so it is invalidated here rather than
-        // in the worker.
-        m_installedCache.remove(installedCacheKey(spec.engine, root));
-        emit importFinished(spec.engine, spec.id, ok, ok ? tr("Model ready.") : error);
-    });
-    startFileJob(worker);
-}
-
-void LocalModelManager::removeAsync(const LocalModelSpec &spec, const QString &root)
-{
-    if (isFileJobBusy() || m_downloadJob || m_extractProcess) {
-        emit removeFinished(spec.engine, spec.id, false, tr("Another model operation is already running."));
+    const QString target = QFileInfo(path).absoluteFilePath();
+    const QString defaultPrefix = QDir(defaultRoot()).absolutePath().toLower();
+    const QString configuredRoot = AppConfig::instance().paths.modelRoot.trimmed();
+    const QString configuredPrefix = QDir(configuredRoot).absolutePath().toLower();
+    const QString normalizedTarget = QDir::cleanPath(target).toLower();
+    const bool insideDefault = normalizedTarget.startsWith(defaultPrefix + QLatin1Char('/'));
+    const bool insideConfigured = !configuredRoot.isEmpty()
+        && normalizedTarget.startsWith(configuredPrefix + QLatin1Char('/'));
+    if (!insideDefault && !insideConfigured) {
+        emit removeFinished(path, false, tr("Refusing to remove a file outside the model folder."));
         return;
     }
-    auto *worker = new ModelFileWorker;
-    worker->kind = ModelFileWorker::Kind::Remove;
-    worker->spec = spec;
-    worker->root = root;
-    connect(worker, &ModelFileWorker::done, this, [this, spec, root](bool ok, const QString &error) {
-        m_installedCache.remove(installedCacheKey(spec.engine, root));
-        emit removeFinished(spec.engine, spec.id, ok, ok ? tr("Model deleted.") : error);
+    QThread *thread = QThread::create([this, path, target] {
+        const bool ok = QFileInfo(target).isDir() ? QDir(target).removeRecursively() : QFile::remove(target);
+        QString error;
+        if (!ok) error = tr("Cannot remove %1.").arg(target);
+        QMetaObject::invokeMethod(this, [this, path, ok, error] {
+            emit removeFinished(path, ok, ok ? tr("Model removed.") : error);
+        }, Qt::QueuedConnection);
     });
-    startFileJob(worker);
+    startFileJob(thread);
 }
 
-void LocalModelManager::checkEngineUpdates() {
-    for (auto *reply : m_updateReplies) {
-        reply->abort();
-        reply->deleteLater();
+void LocalModelManager::importGgufAsync(const QString &source, const QString &root)
+{
+    if (m_fileThread || isDownloading()) {
+        emit importFinished(source, false, tr("Another model operation is already running."));
+        return;
     }
-    m_updateReplies.clear();
-    for (const auto &engine : engines()) {
-        QNetworkRequest request(engine.releaseApi);
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("YumuStudio/2.0"));
-        request.setRawHeader("Accept", "application/vnd.github+json");
-        request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
-        auto *reply = m_network->get(request);
-        m_updateReplies.insert(engine.id, reply);
-        QTimer::singleShot(60000, reply, [reply] {
-            if (reply->isRunning()) reply->abort();
-        });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, engine] {
-            m_updateReplies.remove(engine.id);
-            const auto finish = [this, engine](bool ok, const QString &latest, bool update, const QString &message) {
-                emit engineUpdateFinished(engine.id, ok, engine.installedVersion, latest, update, message);
-            };
-            if (reply->error() != QNetworkReply::NoError) {
-                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                const QString message = (status == 403 || status == 429) ? tr("GitHub API 暫時限流，稍後再試；不影響引擎下載。") : reply->errorString();
-                finish(false, {}, false, message);
-                reply->deleteLater();
-                return;
-            }
-            QJsonParseError parseError;
-            const auto document = QJsonDocument::fromJson(reply->readAll(), &parseError);
-            if (parseError.error != QJsonParseError::NoError || document.isNull()) {
-                finish(false, {}, false, tr("Update service returned invalid JSON."));
-                reply->deleteLater();
-                return;
-            }
-            // `releaseApi` points at the release LIST endpoint, so the payload is an
-            // array (newest first); the single-release endpoint returns an object.
-            // Drafts are skipped, and a prerelease only wins when nothing newer has
-            // been published — which is what /releases/latest used to report.
-            QString latest;
-            if (document.isArray()) {
-                QString firstTag;
-                for (const QJsonValue &value : document.array()) {
-                    const QJsonObject release = value.toObject();
-                    if (release.value("draft").toBool()) continue;
-                    const QString tag = release.value("tag_name").toString();
-                    if (tag.isEmpty()) continue;
-                    if (firstTag.isEmpty()) firstTag = tag;
-                    if (!release.value("prerelease").toBool()) { latest = tag; break; }
-                }
-                if (latest.isEmpty()) latest = firstTag;
-            } else {
-                latest = document.object().value("tag_name").toString();
-            }
-            if (latest.isEmpty()) {
-                finish(false, {}, false, tr("Release version was not found."));
-                reply->deleteLater();
-                return;
-            }
-            const QVersionNumber current = QVersionNumber::fromString(engine.installedVersion);
-            const QVersionNumber remote = QVersionNumber::fromString(latest);
-            const bool comparable = !current.isNull() && !remote.isNull();
-            finish(true, latest, comparable && remote > current, tr("Latest release checked."));
-            reply->deleteLater();
-        });
-    }
+    const QString base = root.trimmed().isEmpty() ? defaultRoot() : root.trimmed();
+    QThread *thread = QThread::create([this, source, base] {
+        QFile input(source);
+        if (!input.open(QIODevice::ReadOnly) || input.read(4) != "GGUF") {
+            QMetaObject::invokeMethod(this, [this, source] {
+                emit importFinished(source, false, tr("The selected file is not a GGUF model."));
+            }, Qt::QueuedConnection);
+            return;
+        }
+        input.close();
+        const QString dir = QDir(base).filePath(QStringLiteral("custom"));
+        QDir().mkpath(dir);
+        QFileInfo info(source);
+        QString destination = QDir(dir).filePath(info.fileName());
+        for (int suffix = 1; QFileInfo::exists(destination); ++suffix)
+            destination = QDir(dir).filePath(info.completeBaseName()
+                + QStringLiteral("-%1.gguf").arg(suffix));
+        const bool ok = QFile::copy(source, destination);
+        QMetaObject::invokeMethod(this, [this, source, destination, ok] {
+            emit importFinished(source, ok, ok ? destination
+                : tr("Cannot copy the GGUF model into the model folder."));
+        }, Qt::QueuedConnection);
+    });
+    startFileJob(thread);
 }
 
-
-#include "localmodelmanager.moc"
-
+void LocalModelManager::checkCatalogUpdate()
+{
+    if (isDownloading() || m_catalogDownload || m_catalogResolver->isRunning()) {
+        emit catalogUpdateFinished(false, tr("Another model operation is already running."));
+        return;
+    }
+    m_catalogResolver->resolve(QStringLiteral("handy-computer/transcribe.cpp"),
+                               {QStringLiteral("^catalog\\.db$")});
+}
