@@ -61,10 +61,7 @@ private:
     QCheckBox *m_learnMistakes = nullptr;
     QSpinBox *m_mistakeThreshold = nullptr;
 
-    QCheckBox *m_previewLowRes = nullptr;
-    QComboBox *m_previewWidth = nullptr;
-    QComboBox *m_previewFps = nullptr;
-    QCheckBox *m_previewHardware = nullptr;
+    QComboBox *m_previewDecodeDevice = nullptr;
 
     QSpinBox *m_threads = nullptr;
     QCheckBox *m_translate = nullptr;

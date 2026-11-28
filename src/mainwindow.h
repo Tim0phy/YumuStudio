@@ -26,7 +26,6 @@ class QToolButton;
 class QMenu;
 class QAction;
 class QComboBox;
-class QCheckBox;
 class QFrame;
 class QSplitter;
 class LocalModelManager;
@@ -150,11 +149,8 @@ private:
     QLabel *m_timelineLabel = nullptr;
     QComboBox *m_languageCombo = nullptr;
     QComboBox *m_safeFrameCombo = nullptr;
-    QCheckBox *m_lowResCheck = nullptr;
-    QComboBox *m_previewQualityCombo = nullptr;
-    QComboBox *m_previewFpsCombo = nullptr;
-    QCheckBox *m_hardwareCheck = nullptr;
-    QLabel *m_fpsLabel = nullptr;
+    QLabel *m_decodeLabel = nullptr;
+    QComboBox *m_decodeCombo = nullptr;
 
     QStackedWidget *m_pages = nullptr;
     QWidget *m_workspacePage = nullptr;

@@ -92,24 +92,12 @@
 <translation>2026 EDITION  ·  v2.0</translation>
 </message>
 <message>
-<source>24 fps (Recommended)</source>
-<translation>24 fps (Recommended)</translation>
-</message>
-<message>
-<source>24 fps（推薦）</source>
-<translation>24 fps (Recommended)</translation>
-</message>
-<message>
 <source>640p (Recommended)</source>
 <translation>640p (Recommended)</translation>
 </message>
 <message>
 <source>640p（推薦）</source>
 <translation>640p (Recommended)</translation>
-</message>
-<message>
-<source>&lt;b&gt;Highlights (from README v2.0)&lt;/b&gt;&lt;br&gt;- 6 engines x 13 variants: whisper.cpp {cpu,vulkan,cuda}, faster-whisper {cpu,cuda}, FunASR {cpu,cuda}, Parakeet / Qwen3-ASR / FireRedASR {ONNX cpu,cuda}&lt;br&gt;- New-style workspace: top bar + nav rail + card-based center; hardware (QVideoWidget) and CPU (QVideoSink) preview paths with 360-1024p low-res and 15/24/30 fps throttling&lt;br&gt;- True waveform timeline with adaptive ruler, pixel-accurate magnetic snapping and 1x-64x zoom; draggable subtitle blocks with safe frames&lt;br&gt;- Creator tools: glossary (JSON, hotword/prompt injection), smart segmentation (refine) and cut-detection magnetic alignment&lt;br&gt;- Export: SRT / VTT / TXT, MP4 burn-in and ProRes 4444 transparent MOV (CRF 18 slow / 23 medium / 28 fast) with bilingual toggle</source>
-<translation>&lt;b&gt;Highlights (from README v2.0)&lt;/b&gt;&lt;br&gt;- 6 engines x 13 variants: whisper.cpp {cpu,vulkan,cuda}, faster-whisper {cpu,cuda}, FunASR {cpu,cuda}, Parakeet / Qwen3-ASR / FireRedASR {ONNX cpu,cuda}&lt;br&gt;- New-style workspace: top bar + nav rail + card-based center; hardware (QVideoWidget) and CPU (QVideoSink) preview paths with 360-1024p low-res and 15/24/30 fps throttling&lt;br&gt;- True waveform timeline with adaptive ruler, pixel-accurate magnetic snapping and 1x-64x zoom; draggable subtitle blocks with safe frames&lt;br&gt;- Creator tools: glossary (JSON, hotword/prompt injection), smart segmentation (refine) and cut-detection magnetic alignment&lt;br&gt;- Export: SRT / VTT / TXT, MP4 burn-in and ProRes 4444 transparent MOV (CRF 18 slow / 23 medium / 28 fast) with bilingual toggle</translation>
 </message>
 <message>
 <source>&lt;b&gt;Yumu Studio v%1&lt;/b&gt;&lt;br&gt;&lt;br&gt;</source>
@@ -238,10 +226,6 @@
 <message>
 <source>Affects preview clarity only, not final export quality</source>
 <translation>Affects preview clarity only, not final export quality</translation>
-</message>
-<message>
-<source>Affects preview smoothness only, not final export quality. Low-res preview and GPU hardware decoding greatly reduce 4K stutter.</source>
-<translation>Affects preview smoothness only, not final export quality. Low-res preview and GPU hardware decoding greatly reduce 4K stutter.</translation>
 </message>
 <message>
 <source>Alibaba FunASR Chinese engine; requires a PyTorch runtime.</source>
@@ -396,10 +380,6 @@
 <translation>Burns subtitles into the picture at the original resolution, ready to publish</translation>
 </message>
 <message>
-<source>B方案：QVideoWidget 零拷貝硬解，預覽更流暢；關閉則用 CPU 合成（字幕疊加更精確）</source>
-<translation>Smoother preview when enabled; uses CPU decoding when disabled.</translation>
-</message>
-<message>
 <source>CMake 配置（%1）</source>
 <translation>CMake configure (%1)</translation>
 </message>
@@ -424,8 +404,8 @@
 <translation>CPU threads</translation>
 </message>
 <message>
-<source>CPU 軟體解碼</source>
-<translation>CPU software decoding</translation>
+<source>CPU 解碼</source>
+<translation>CPU decoding</translation>
 </message>
 <message>
 <source>CRF quality:</source>
@@ -682,26 +662,6 @@
 <message>
 <source>Current</source>
 <translation>Current</translation>
-</message>
-<message>
-<source>Current: CPU software decoding (GPU available, enable hardware decoding above)</source>
-<translation>Current: CPU software decoding (GPU available, enable hardware decoding above)</translation>
-</message>
-<message>
-<source>Current: CPU software decoding (no GPU detected)</source>
-<translation>Current: CPU software decoding (no GPU detected)</translation>
-</message>
-<message>
-<source>Current: d3d11va enabled (NVIDIA GPU detected, d3d11va/dxva2 preferred)</source>
-<translation>Current: d3d11va enabled (NVIDIA GPU detected, d3d11va/dxva2 preferred)</translation>
-</message>
-<message>
-<source>Current: d3d11va enabled (Vulkan runtime detected)</source>
-<translation>Current: d3d11va enabled (Vulkan runtime detected)</translation>
-</message>
-<message>
-<source>Current: d3d11va enabled (no discrete GPU, will fallback to CPU if decoding fails)</source>
-<translation>Current: d3d11va enabled (no discrete GPU, will fallback to CPU if decoding fails)</translation>
 </message>
 <message>
 <source>Custom (dragged preview position)</source>
@@ -1036,14 +996,6 @@
 <translation>FILE</translation>
 </message>
 <message>
-<source>FPS</source>
-<translation>FPS</translation>
-</message>
-<message>
-<source>FPS Cap</source>
-<translation>FPS Cap</translation>
-</message>
-<message>
 <source>Facebook</source>
 <translation>Facebook</translation>
 </message>
@@ -1120,10 +1072,6 @@
 <translation>For subtitle platforms, editing apps, transcripts or translations.</translation>
 </message>
 <message>
-<source>Frame-rate cap</source>
-<translation>Frame-rate cap</translation>
-</message>
-<message>
 <source>Français</source>
 <translation>French</translation>
 </message>
@@ -1168,14 +1116,6 @@
 <translation>GPU / Vulkan</translation>
 </message>
 <message>
-<source>GPU decode</source>
-<translation>GPU decode</translation>
-</message>
-<message>
-<source>GPU hardware decoding enabled (d3d11va/dxva2/cuda)</source>
-<translation>GPU hardware decoding enabled (d3d11va/dxva2/cuda)</translation>
-</message>
-<message>
 <source>GPU model loading failed; retrying with CPU...</source>
 <translation>GPU model loading failed; retrying with CPU...</translation>
 </message>
@@ -1184,20 +1124,20 @@
 <translation>GPU acceleration is selected automatically for this computer</translation>
 </message>
 <message>
-<source>GPU 硬體解碼 (NVIDIA d3d11va/cuda)</source>
-<translation>GPU hardware decoding (NVIDIA d3d11va/cuda)</translation>
+<source>GPU 解碼 (NVIDIA d3d11va/cuda)</source>
+<translation>GPU decoding (NVIDIA d3d11va/cuda)</translation>
 </message>
 <message>
-<source>GPU 硬體解碼 (d3d11va)</source>
-<translation>GPU hardware decoding (d3d11va)</translation>
+<source>GPU 解碼 (d3d11va)</source>
+<translation>GPU decoding (d3d11va)</translation>
 </message>
 <message>
-<source>GPU 硬體解碼 (d3d11va/dxva2)</source>
-<translation>GPU hardware decoding (d3d11va/dxva2)</translation>
+<source>GPU 解碼 (d3d11va/dxva2)</source>
+<translation>GPU decoding (d3d11va/dxva2)</translation>
 </message>
 <message>
-<source>GPU 硬體解碼中…</source>
-<translation>GPU hardware decoding...</translation>
+<source>GPU 解碼中…</source>
+<translation>GPU decoding...</translation>
 </message>
 <message>
 <source>Gemini Model</source>
@@ -1260,24 +1200,8 @@
 <translation>Go to download</translation>
 </message>
 <message>
-<source>Hardware Decoding</source>
-<translation>Hardware Decoding</translation>
-</message>
-<message>
-<source>Hardware Passthrough (GPU Hardware Decoding)</source>
-<translation>Hardware Passthrough (GPU Hardware Decoding)</translation>
-</message>
-<message>
-<source>Hardware decoding failed, switched to CPU software decoding: </source>
-<translation>Hardware decoding failed, switched to CPU software decoding: </translation>
-</message>
-<message>
-<source>Hardware decoding failed; using CPU: %1</source>
-<translation>Hardware decoding failed; using CPU: %1</translation>
-</message>
-<message>
-<source>Hardware video decoding</source>
-<translation>Hardware video decoding</translation>
+<source>GPU decoding failed; using CPU: %1</source>
+<translation>GPU decoding failed; using CPU: %1</translation>
 </message>
 <message>
 <source>Help</source>
@@ -1558,18 +1482,6 @@
 <message>
 <source>Local transcription.&#10;Your media stays on this computer.</source>
 <translation>Local transcription.&#10;Your media stays on this computer.</translation>
-</message>
-<message>
-<source>Low-res Preview</source>
-<translation>Low-res Preview</translation>
-</message>
-<message>
-<source>Low-res preview disabled</source>
-<translation>Low-res preview disabled</translation>
-</message>
-<message>
-<source>Low-res preview enabled (smoother)</source>
-<translation>Low-res preview enabled (smoother)</translation>
 </message>
 <message>
 <source>MERGE</source>
@@ -2008,10 +1920,6 @@
 <translation>Parsing subtitles...</translation>
 </message>
 <message>
-<source>Performance preview</source>
-<translation>Performance preview</translation>
-</message>
-<message>
 <source>Pick the CPU, CUDA or Vulkan backend used for transcription</source>
 <translation>Pick the CPU, CUDA or Vulkan backend used for transcription</translation>
 </message>
@@ -2098,38 +2006,6 @@
 <message>
 <source>Preview</source>
 <translation>Preview</translation>
-</message>
-<message>
-<source>Preview FPS cap</source>
-<translation>Preview FPS cap</translation>
-</message>
-<message>
-<source>Preview FPS cap: %1 fps</source>
-<translation>Preview FPS cap: %1 fps</translation>
-</message>
-<message>
-<source>Preview Performance</source>
-<translation>Preview Performance</translation>
-</message>
-<message>
-<source>Preview Resolution</source>
-<translation>Preview Resolution</translation>
-</message>
-<message>
-<source>Preview resolution</source>
-<translation>Preview resolution</translation>
-</message>
-<message>
-<source>Preview resolution (lower = smoother)</source>
-<translation>Preview resolution (lower = smoother)</translation>
-</message>
-<message>
-<source>Preview resolution: %1p</source>
-<translation>Preview resolution: %1p</translation>
-</message>
-<message>
-<source>Preview scales to the chosen width; CPU usage and GPU readback drop significantly</source>
-<translation>Preview scales to the chosen width; CPU usage and GPU readback drop significantly</translation>
 </message>
 <message>
 <source>Preview subtitle text</source>
@@ -2708,10 +2584,6 @@
 <translation>Switched to %1 · %2</translation>
 </message>
 <message>
-<source>Switched to CPU software decoding</source>
-<translation>Switched to CPU software decoding</translation>
-</message>
-<message>
 <source>System Settings</source>
 <translation>System Settings</translation>
 </message>
@@ -3088,10 +2960,6 @@
 <translation>Use a custom temporary folder</translation>
 </message>
 <message>
-<source>Use a lighter preview pipeline</source>
-<translation>Use a lighter preview pipeline</translation>
-</message>
-<message>
 <source>Use glossary as vocabulary and post-processing</source>
 <translation>Use glossary as vocabulary and post-processing</translation>
 </message>
@@ -3190,14 +3058,6 @@
 <message>
 <source>WebVTT (*.vtt)</source>
 <translation>WebVTT (*.vtt)</translation>
-</message>
-<message>
-<source>When enabled, uses GPU hardware decoding (d3d11va/d3d12va/dxva2); when disabled, forces CPU software decoding. Automatic fallback; subtitle dragging always works.</source>
-<translation>When enabled, uses GPU hardware decoding (d3d11va/d3d12va/dxva2); when disabled, forces CPU software decoding. Automatic fallback; subtitle dragging always works.</translation>
-</message>
-<message>
-<source>When enabled, uses GPU hardware decoding (d3d11va/d3d12va/dxva2/cuda); when disabled, forces CPU software decoding. Reload video to apply.</source>
-<translation>When enabled, uses GPU hardware decoding (d3d11va/d3d12va/dxva2/cuda); when disabled, forces CPU software decoding. Reload video to apply.</translation>
 </message>
 <message>
 <source>Whisper model (*.bin);;All Files (*.*)</source>
@@ -3680,20 +3540,12 @@
 <translation>Position:</translation>
 </message>
 <message>
-<source>低清預覽</source>
-<translation>Low-res preview</translation>
-</message>
-<message>
 <source>你的影片都已經做得差不多了</source>
 <translation>Your video is almost done</translation>
 </message>
 <message>
 <source>使用</source>
 <translation>Use</translation>
-</message>
-<message>
-<source>使用 QVideoWidget 零拷貝硬解，4K 60fps 最流暢；關閉則用 CPU 合成，字幕描邊更精確</source>
-<translation>Smoother preview when enabled; uses CPU decoding when disabled.</translation>
 </message>
 <message>
 <source>使用中</source>
@@ -3738,14 +3590,6 @@
 <message>
 <source>偵測到 %1（驅動 %2，可執行 CUDA %3）。</source>
 <translation>Detected %1 (driver %2, supports up to CUDA %3).</translation>
-</message>
-<message>
-<source>僅影響預覽流暢度，不影響最終導出畫質。低清預覽與 GPU 硬體解碼可顯著降低 4K 預覽卡頓。</source>
-<translation>Preview only; final export quality unaffected. Low-res preview and GPU hardware decoding greatly reduce 4K stutter.</translation>
-</message>
-<message>
-<source>僅影響預覽流暢度，不影響最終導出畫質。低清預覽與硬解直通可顯著降低 4K 預覽的卡頓。</source>
-<translation>Preview only; final export quality unaffected. Low-res preview and hardware decoding greatly reduce 4K stutter.</translation>
 </message>
 <message>
 <source>僅影響預覽清晰度，不影響最終導出畫質</source>
@@ -4156,14 +4000,6 @@
 <translation>Found CMake %1 and MSVC; starting a local build.</translation>
 </message>
 <message>
-<source>已切換為 CPU 軟解</source>
-<translation>Switched to CPU decoding</translation>
-</message>
-<message>
-<source>已切換為 CPU 軟體解碼</source>
-<translation>Switched to CPU software decoding</translation>
-</message>
-<message>
 <source>已切換為軟體合成預覽</source>
 <translation>Switched to CPU compositing preview</translation>
 </message>
@@ -4236,40 +4072,12 @@
 <translation>Selected subtitle #%1: %2 → %3 (Alt+←/→ nudge, Delete removes)</translation>
 </message>
 <message>
-<source>已開啟 GPU 硬體解碼</source>
-<translation>GPU hardware decoding on</translation>
-</message>
-<message>
-<source>已開啟 GPU 硬體解碼（d3d11va/dxva2/cuda）</source>
-<translation>GPU hardware decoding enabled (d3d11va/dxva2/cuda)</translation>
-</message>
-<message>
-<source>已開啟低清預覽（更流暢）</source>
-<translation>Low-res preview enabled (smoother)</translation>
-</message>
-<message>
-<source>已開啟硬解直通（零拷貝）</source>
-<translation>Hardware decoding enabled (zero-copy)</translation>
-</message>
-<message>
-<source>已關閉低清預覽</source>
-<translation>Low-res preview disabled</translation>
-</message>
-<message>
 <source>常被辨識錯的人名、品牌、術語。儲存後會套用到之後的轉寫，並作為 whisper.cpp / faster-whisper 的提示詞。</source>
 <translation>Names, brands and terms that are often misrecognized. After saving, they apply to future transcriptions and are used as hints for whisper.cpp / faster-whisper.</translation>
 </message>
 <message>
 <source>常被辨識錯的人名、品牌、術語。儲存後會套用到字幕，並作為模型的詞彙提示。</source>
 <translation>Terms that recognition often gets wrong (names, brands, jargon). Saved terms apply to subtitles and are used as vocabulary hints for the model.</translation>
-</message>
-<message>
-<source>幀率</source>
-<translation>Frame rate</translation>
-</message>
-<message>
-<source>幀率上限</source>
-<translation>FPS cap</translation>
 </message>
 <message>
 <source>幼邊 · 乾淨</source>
@@ -4768,28 +4576,8 @@
 <translation>Current: %1 enabled</translation>
 </message>
 <message>
-<source>當前: CPU 軟體解碼 (已禁用硬解)</source>
-<translation>Current: CPU software decoding (hardware decoding disabled)</translation>
-</message>
-<message>
-<source>當前: CPU 軟體解碼 (未檢測到可用 GPU)</source>
-<translation>Current: CPU software decoding (no GPU detected)</translation>
-</message>
-<message>
-<source>當前: CPU 軟體解碼 (檢測到 GPU 可用，勾選上方開關即可啟用硬體解碼)</source>
-<translation>Current: CPU software decoding (GPU detected; enable hardware decoding above to use it)</translation>
-</message>
-<message>
-<source>當前: d3d11va 已啟用 (未檢測到獨立 GPU，若解碼失敗將自動回退 CPU)</source>
-<translation>Current: d3d11va enabled (no discrete GPU; will fallback to CPU if decoding fails)</translation>
-</message>
-<message>
-<source>當前: d3d11va 已啟用 (檢測到 NVIDIA GPU，將優先使用 d3d11va/dxva2)</source>
-<translation>Current: d3d11va enabled (NVIDIA GPU detected; d3d11va/dxva2 preferred)</translation>
-</message>
-<message>
-<source>當前: d3d11va 已啟用 (檢測到 Vulkan 運行庫)</source>
-<translation>Current: d3d11va enabled (Vulkan runtime detected)</translation>
+<source>當前: CPU 解碼</source>
+<translation>Current: CPU decoding</translation>
 </message>
 <message>
 <source>發佈資產清單格式錯誤。</source>
@@ -4806,26 +4594,6 @@
 <message>
 <source>目前沒有字幕可燒錄。</source>
 <translation>No subtitles to burn yet.</translation>
-</message>
-<message>
-<source>硬解失敗，已切回 CPU 軟解：</source>
-<translation>Hardware decoding failed; switched back to CPU software decoding: </translation>
-</message>
-<message>
-<source>硬解直通</source>
-<translation>Hardware decoding</translation>
-</message>
-<message>
-<source>硬解直通 (GPU 硬體解碼)</source>
-<translation>Hardware passthrough (GPU hardware decoding)</translation>
-</message>
-<message>
-<source>硬體解碼</source>
-<translation>Hardware decoding</translation>
-</message>
-<message>
-<source>硬體解碼失敗，已自動切換為 CPU 軟體解碼：</source>
-<translation>Hardware decoding failed; switched to CPU software decoding:</translation>
 </message>
 <message>
 <source>確定要刪除 %1 嗎？</source>
@@ -5240,30 +5008,6 @@
 <translation>Open a video to see the waveform timeline</translation>
 </message>
 <message>
-<source>開啟後直接調用 GPU 硬體解碼（d3d11va/d3d12va/dxva2/cuda），關閉則強制 CPU 軟體解碼。需重新載入影片生效。</source>
-<translation>When enabled, GPU hardware decoding (d3d11va/d3d12va/dxva2/cuda) is used directly; when disabled, CPU software decoding is forced. Reload video to apply.</translation>
-</message>
-<message>
-<source>開啟後直接調用 GPU 硬體解碼（d3d11va/d3d12va/dxva2），關閉則強制 CPU 軟體解碼。自動 fallback，字幕拖動始終可用。</source>
-<translation>When enabled, GPU hardware decoding (d3d11va/d3d12va/dxva2) is used directly; when disabled, CPU software decoding is forced. Automatic fallback; subtitle dragging remains available.</translation>
-</message>
-<message>
-<source>開啟後預覽更流暢，關閉則使用 CPU 進行解碼。</source>
-<translation>Smoother preview when enabled; uses CPU decoding when disabled.</translation>
-</message>
-<message>
-<source>開啟後預覽會按設定寬度縮放，CPU 佔用與 GPU 回讀大幅下降</source>
-<translation>Preview is scaled to the chosen width; CPU usage and GPU readback drop significantly.</translation>
-</message>
-<message>
-<source>開啟用 GPU 硬解（d3d11va/dxva2/cuda），關閉則強制 CPU 軟解，需重新載入影片</source>
-<translation>On: GPU hardware decoding (d3d11va/dxva2/cuda); off: force CPU software decoding (reload video to apply)</translation>
-</message>
-<message>
-<source>開啟用 GPU 硬解，關閉則強制 CPU 軟解，需重新載入影片</source>
-<translation>On: GPU hardware decoding; off: force CPU decoding (reload video to apply)</translation>
-</message>
-<message>
 <source>開啟資料夾</source>
 <translation>Open folder</translation>
 </message>
@@ -5378,38 +5122,6 @@
 <message>
 <source>預覽</source>
 <translation>Preview</translation>
-</message>
-<message>
-<source>預覽分辨率</source>
-<translation>Preview resolution</translation>
-</message>
-<message>
-<source>預覽分辨率（低=更流暢）</source>
-<translation>Preview resolution (lower = smoother)</translation>
-</message>
-<message>
-<source>預覽分辨率：%1p</source>
-<translation>Preview resolution: %1p</translation>
-</message>
-<message>
-<source>預覽幀率上限</source>
-<translation>Preview FPS cap</translation>
-</message>
-<message>
-<source>預覽幀率上限：%1 fps</source>
-<translation>Preview FPS cap: %1 fps</translation>
-</message>
-<message>
-<source>預覽性能</source>
-<translation>Preview performance</translation>
-</message>
-<message>
-<source>預覽解析度（越低越流暢）</source>
-<translation>Preview resolution (lower = smoother)</translation>
-</message>
-<message>
-<source>預覽解析度：%1</source>
-<translation>Preview resolution: %1</translation>
 </message>
 <message>
 <source>預設庫</source>
@@ -5590,10 +5302,6 @@
 <message>
 <source>Theme and interface language apply immediately after saving.</source>
 <translation>Theme and interface language apply immediately after saving.</translation>
-</message>
-<message>
-<source>Preview settings never change the exported video quality.</source>
-<translation>Preview settings never change the exported video quality.</translation>
 </message>
 <message>
 <source>Updates, sleep prevention and correction learning.</source>
@@ -6070,10 +5778,6 @@
 <translation>General safe area</translation>
 </message>
 <message>
-<source>Frame rate</source>
-<translation>Frame rate</translation>
-</message>
-<message>
 <source>Transcription engine</source>
 <translation>Transcription engine</translation>
 </message>
@@ -6144,6 +5848,22 @@
 <message>
 <source>這段音訊涉及以下專有名詞與關鍵術語，請保持拼寫一致：%1。</source>
 <translation>This audio involves the following proper nouns and key terms; keep their spelling consistent: %1.</translation>
+</message>
+<message>
+<source>Preview always plays at the original resolution and frame rate.</source>
+<translation>Preview always plays at the original resolution and frame rate.</translation>
+</message>
+<message>
+<source>Decode</source>
+<translation>Decode</translation>
+</message>
+<message>
+<source>GPU</source>
+<translation>GPU</translation>
+</message>
+<message>
+<source>Choose whether the CPU or the GPU decodes the preview video</source>
+<translation>Choose whether the CPU or the GPU decodes the preview video</translation>
 </message>
 </context>
 </TS>

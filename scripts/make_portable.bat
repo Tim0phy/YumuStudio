@@ -42,6 +42,25 @@ if defined VULKAN_SDK if exist "%VULKAN_SDK%\Bin\vulkan-1.dll" copy /y "%VULKAN_
 if exist "%SystemRoot%\System32\vulkan-1.dll" copy /y "%SystemRoot%\System32\vulkan-1.dll" "%OUT_DIR%\" >nul
 if exist "%OUT_DIR%\sqldrivers\qsqlite.dll" echo [OK] sqldrivers\qsqlite.dll
 
+rem --- Bundle MSVC runtime: windeployqt can miss it when VCINSTALLDIR is unset ---
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" (
+  for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -property installationPath`) do set "VSINSTALL=%%I"
+)
+set "VCREDIST="
+if defined VSINSTALL (
+  for /f "delims=" %%D in ('dir /b /ad /o-n "%VSINSTALL%\VC\Redist\MSVC" 2^>nul') do (
+    if not defined VCREDIST (
+      for /d %%C in ("%VSINSTALL%\VC\Redist\MSVC\%%D\x64\Microsoft.VC*.CRT") do set "VCREDIST=%%C"
+    )
+  )
+)
+if defined VCREDIST (
+  copy /y "%VCREDIST%\*.dll" "%OUT_DIR%\" >nul && echo [OK] VC++ runtime bundled from %VCREDIST%
+) else (
+  echo [WARN] VC++ runtime not bundled; target machines need the VC++ redistributable.
+)
+
 (
 echo @echo off
 echo cd /d "%%~dp0"

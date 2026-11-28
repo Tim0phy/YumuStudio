@@ -23,11 +23,9 @@ struct TranscriptionSettings {
 };
 
 struct PreviewParams {
-    // Preview ≠ Export: preview may sacrifice resolution for smoothness.
-    bool lowResPreview = true;      // 低清預覽開關
-    int previewWidth = 640;         // 低清寬度 (480/640/720/960/1024)
-    int previewFpsCap = 24;         // 幀率上限 (15/24/30)
-    bool hardwarePreview = false;   // GPU 硬件解碼：true=QT_FFMPEG_DECODING_HW_DEVICE_TYPES=d3d11va...  false=強制 CPU 軟解
+    // Preview always plays at the source resolution and frame rate.
+    // Decode device: false = CPU (software), true = GPU (hardware, QT_FFMPEG_DECODING_HW_DEVICE_TYPES=d3d11va...)
+    bool hardwarePreview = false;   // GPU 解碼：false=CPU 軟解，true=GPU 硬解
     float volume = 1.0f;            // 預覽音量 (0.0 - 1.0)
     bool muted = false;             // 預覽靜音
 };

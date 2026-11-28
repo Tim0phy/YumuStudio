@@ -183,23 +183,13 @@ QWidget *SettingsDialog::buildGeneralPage()
 
     body = nullptr;
     auto *preview = makeCard(tr("Preview"),
-        tr("Preview settings never change the exported video quality."), &body);
-    m_previewLowRes = new QCheckBox(tr("Performance preview"), preview);
-    m_previewWidth = new QComboBox(preview);
-    m_previewWidth->addItem("480p", 480);
-    m_previewWidth->addItem("640p", 640);
-    m_previewWidth->addItem("720p", 720);
-    m_previewWidth->addItem("960p", 960);
-    m_previewFps = new QComboBox(preview);
-    m_previewFps->addItem("15 fps", 15);
-    m_previewFps->addItem("24 fps", 24);
-    m_previewFps->addItem("30 fps", 30);
-    m_previewHardware = new QCheckBox(tr("Hardware video decoding"), preview);
+        tr("Preview always plays at the original resolution and frame rate."), &body);
+    m_previewDecodeDevice = new QComboBox(preview);
+    m_previewDecodeDevice->addItem(tr("CPU"), false);
+    m_previewDecodeDevice->addItem(tr("GPU"), true);
+    m_previewDecodeDevice->setToolTip(tr("Choose whether the CPU or the GPU decodes the preview video"));
     auto *previewForm = new QFormLayout;
-    previewForm->addRow(m_previewLowRes);
-    previewForm->addRow(tr("Preview resolution"), m_previewWidth);
-    previewForm->addRow(tr("Frame rate"), m_previewFps);
-    previewForm->addRow(m_previewHardware);
+    previewForm->addRow(tr("Decode"), m_previewDecodeDevice);
     body->addLayout(previewForm);
     layout->addWidget(preview);
 
@@ -410,10 +400,7 @@ void SettingsDialog::loadFromConfig()
     m_preventSleep->setChecked(config.system.preventSleep);
     m_learnMistakes->setChecked(config.system.learnMistakes);
     m_mistakeThreshold->setValue(config.system.mistakeThreshold);
-    m_previewLowRes->setChecked(config.preview.lowResPreview);
-    m_previewWidth->setCurrentIndex(qMax(0, m_previewWidth->findData(config.preview.previewWidth)));
-    m_previewFps->setCurrentIndex(qMax(0, m_previewFps->findData(config.preview.previewFpsCap)));
-    m_previewHardware->setChecked(config.preview.hardwarePreview);
+    m_previewDecodeDevice->setCurrentIndex(config.preview.hardwarePreview ? 1 : 0);
     m_threads->setValue(config.transcription.threads);
     m_translate->setChecked(config.transcription.translate);
     m_useGlossary->setChecked(config.transcription.useGlossary);
@@ -467,10 +454,7 @@ void SettingsDialog::saveAndAccept()
     config.system.proxyHost = m_proxyHost->text().trimmed();
     config.system.proxyPort = m_proxyPort->value();
     config.update.enabled = m_checkAppUpdates->isChecked();
-    config.preview.lowResPreview = m_previewLowRes->isChecked();
-    config.preview.previewWidth = m_previewWidth->currentData().toInt();
-    config.preview.previewFpsCap = m_previewFps->currentData().toInt();
-    config.preview.hardwarePreview = m_previewHardware->isChecked();
+    config.preview.hardwarePreview = m_previewDecodeDevice->currentData().toBool();
 
     config.save();
     if (config.settings()->status() != QSettings::NoError) {
@@ -483,10 +467,7 @@ void SettingsDialog::saveAndAccept()
 
     if (config.system.language != oldLanguage) emit languageChanged();
     if (config.system.theme != oldTheme) emit appearanceChanged();
-    if (config.preview.lowResPreview != oldPreview.lowResPreview
-        || config.preview.previewWidth != oldPreview.previewWidth
-        || config.preview.previewFpsCap != oldPreview.previewFpsCap
-        || config.preview.hardwarePreview != oldPreview.hardwarePreview)
+    if (config.preview.hardwarePreview != oldPreview.hardwarePreview)
         emit previewConfigChanged();
     accept();
 }

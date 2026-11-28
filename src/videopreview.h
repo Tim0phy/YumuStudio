@@ -2,7 +2,6 @@
 #include <QWidget>
 #include <QMediaPlayer>
 #include <QAudioOutput>
-#include <QElapsedTimer>
 #include <QVideoSink>
 #include <QVideoFrame>
 #include <QVideoWidget>
@@ -19,11 +18,11 @@
 
 // VideoPreview — rewritten player widget.
 //
-// Design notes (vs. the previous implementation):
-//  * Software decode path: the QVideoSink frame is copied once, then toImage()
-//    + downscale happens on a worker thread. Only the latest frame is kept;
-//    stale results are discarded, so slow machines drop frames instead of
-//    accumulating lag. No per-frame format conversion — drawImage handles the
+// Design notes:
+//  * Preview always plays at the source resolution and frame rate.
+//    Software decode path: the QVideoSink frame is copied once, then toImage()
+//    runs on a worker thread. Only the latest frame is kept; stale results are
+//    discarded. No per-frame format conversion — drawImage handles the
 //    decoded formats directly.
 //  * The subtitle/safe-frame overlay is rasterised ONCE into a cached QImage
 //    and only rebuilt when its content inputs change (subtitle text, style,
@@ -58,12 +57,6 @@ public:
     void setModel(SubtitleModel *model);
     void setSelectedRow(int row);
     void onThemeChanged();
-
-    void setLowResPreview(bool enabled);
-    void setPreviewWidth(int width);
-    void setPreviewFpsCap(int fps);
-    int previewWidth() const { return m_previewWidth; }
-    int previewFpsCap() const { return m_previewFpsCap; }
 
     void setHardwarePreview(bool enabled);
     bool isHardwarePreview() const { return m_hardwarePreview; }
@@ -114,7 +107,7 @@ private slots:
     void onPlayerMediaStatusChanged(QMediaPlayer::MediaStatus status);
     void onVolumeSliderChanged(int value);
     void onMuteToggled();
-    void onFrameConverted(const QImage &image, quint64 serial, qint64 costMs);
+    void onFrameConverted(const QImage &image, quint64 serial);
 
 private:
     // ── frame pipeline ────────────────────────────────────────────────────
@@ -141,8 +134,6 @@ private:
     void showVolumeSlider();
     void scheduleVolumeHide();
     static QString hardwareEnvValue(bool enabled);
-    int effectivePreviewWidth() const;
-    int effectiveFpsGateMs() const;
     void requestOverlayUpdate(bool force = false);
     void verifyHardwareDecode(const QVideoFrame &frame);
 
@@ -189,14 +180,11 @@ private:
     // (previously a child PreviewOverlay existed for SW mode; SW subtitles are
     //  painted directly from paintEvent now, so it is gone.)
     QImage         m_frameImage;                // converted frame ready to paint
-    QElapsedTimer  m_overlayGate;
     quint64        m_frameSerial = 0;           // incremented per sink callback
     quint64        m_shownSerial = 0;           // serial of m_frameImage
     bool           m_convertBusy = false;       // one conversion in flight max
     QVideoFrame    m_pendingFrame;              // newest frame awaiting conversion
     bool           m_hasPendingFrame = false;
-    bool           m_adaptiveDrop = false;
-    int            m_decimCounter = 0;
 
     QSlider       *m_slider  = nullptr;
     QPushButton   *m_playBtn = nullptr;
@@ -224,9 +212,6 @@ private:
     bool           m_hasSubtitleStyle = true;
     int            m_selectedRow = -1;
 
-    bool           m_lowResPreview = true;
-    int            m_previewWidth = 640;
-    int            m_previewFpsCap = 24;
     bool           m_hardwarePreview = false;
     bool           m_hardwareDecodeActive = false;
 

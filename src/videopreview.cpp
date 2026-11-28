@@ -111,14 +111,14 @@ void VideoPreview::applyHardwareDecodePreference() {
 }
 
 QString VideoPreview::hardwareDecoderName() const {
-    if (!m_hardwarePreview) return tr("CPU 軟體解碼");
-    if (HardwareProbe::hasNvidiaGpuQuick()) return tr("GPU 硬體解碼 (NVIDIA d3d11va/cuda)");
-    if (HardwareProbe::vulkanRuntimeQuick()) return tr("GPU 硬體解碼 (d3d11va/dxva2)");
-    return tr("GPU 硬體解碼 (d3d11va)");
+    if (!m_hardwarePreview) return tr("CPU 解碼");
+    if (HardwareProbe::hasNvidiaGpuQuick()) return tr("GPU 解碼 (NVIDIA d3d11va/cuda)");
+    if (HardwareProbe::vulkanRuntimeQuick()) return tr("GPU 解碼 (d3d11va/dxva2)");
+    return tr("GPU 解碼 (d3d11va)");
 }
 
 QString VideoPreview::hardwareStatusText() const {
-    if (!m_hardwarePreview) return tr("當前: CPU 軟體解碼 (已禁用硬解)");
+    if (!m_hardwarePreview) return tr("當前: CPU 解碼");
     if (!m_currentMediaPath.isEmpty() && m_videoResolution.isValid())
         return tr("當前: %1 已啟用").arg(hardwareDecoderName());
     return tr("當前: %1 (待載入影片後生效)").arg(hardwareDecoderName());
@@ -130,9 +130,6 @@ void VideoPreview::verifyHardwareDecode(const QVideoFrame &frame) {
 }
 
 VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
-    m_lowResPreview = AppConfig::instance().preview.lowResPreview;
-    m_previewWidth  = qBound(360, AppConfig::instance().preview.previewWidth, 1920);
-    m_previewFpsCap = qBound(10, AppConfig::instance().preview.previewFpsCap, 60);
     m_hardwarePreview = AppConfig::instance().preview.hardwarePreview;
     m_subtitleStyle = SubtitleStyle();
     m_hasSubtitleStyle = true;
@@ -290,15 +287,6 @@ VideoPreview::~VideoPreview() {
     if (window()) window()->removeEventFilter(this);
 }
 
-int VideoPreview::effectivePreviewWidth() const {
-    if (!m_lowResPreview) return 0;
-    return qBound(360, m_previewWidth, 1920);
-}
-int VideoPreview::effectiveFpsGateMs() const {
-    int fps = qBound(10, m_previewFpsCap, 60);
-    return qMax(16, 1000 / fps);
-}
-
 // ── Frame pipeline ───────────────────────────────────────────────────────
 // GUI thread receives frames from the sink; one conversion runs at a time on
 // the thread pool. Newer frames overwrite the pending slot, so the pipeline
@@ -330,41 +318,25 @@ void VideoPreview::onSinkFrame(const QVideoFrame &frame) {
         m_overlayDirty = true;
         update();
     }
-    // Adaptive skip: if conversions consistently cost more than the frame
-    // budget, drop every second frame at intake to stop burning CPU.
-    if (m_adaptiveDrop) {
-        m_decimCounter = (m_decimCounter + 1) & 1;
-        if (m_decimCounter == 0) return;
-    }
     if (m_convertBusy) { m_pendingFrame = frame; m_hasPendingFrame = true; return; }
     startFrameConversion(frame);
 }
 
 void VideoPreview::startFrameConversion(const QVideoFrame &frame) {
-    const int targetW = effectivePreviewWidth();
     const quint64 serial = ++m_frameSerial;
     m_convertBusy = true;
     QPointer<VideoPreview> guard(this);
-    QThreadPool::globalInstance()->start(QRunnable::create([guard, frame, targetW, serial]() {
-        QElapsedTimer cost;
-        cost.start();
+    QThreadPool::globalInstance()->start(QRunnable::create([guard, frame, serial]() {
         QImage img = frame.toImage();
-        if (!img.isNull() && targetW > 0 && img.width() > targetW)
-            img = img.scaledToWidth(targetW, Qt::FastTransformation);
-        const qint64 costMs = cost.elapsed();
         if (!guard) return;
-        QMetaObject::invokeMethod(guard, [guard, img, serial, costMs]() {
-            if (guard) guard->onFrameConverted(img, serial, costMs);
+        QMetaObject::invokeMethod(guard, [guard, img, serial]() {
+            if (guard) guard->onFrameConverted(img, serial);
         }, Qt::QueuedConnection);
     }));
 }
 
-void VideoPreview::onFrameConverted(const QImage &image, quint64 serial, qint64 costMs) {
+void VideoPreview::onFrameConverted(const QImage &image, quint64 serial) {
     m_convertBusy = false;
-    // Hysteresis for adaptive frame skipping.
-    const qint64 budget = effectiveFpsGateMs();
-    if (costMs > budget) m_adaptiveDrop = true;
-    else if (costMs < budget / 2) m_adaptiveDrop = false;
 
     // Prefer the newest pending frame; drop stale results.
     if (m_hasPendingFrame) {
@@ -410,18 +382,13 @@ void VideoPreview::applyHardwareMode() {
         if (m_topLevelOverlay) m_topLevelOverlay->hide();
     }
     m_frameImage = QImage();
-    m_adaptiveDrop = false;
     m_pendingFrame = QVideoFrame();
     m_hasPendingFrame = false;
-    m_overlayGate.invalidate();
     invalidateLayoutCache();
     m_overlayDirty = true;
     update();
     requestOverlayUpdate(true);
     AppConfig::instance().preview.hardwarePreview = m_hardwarePreview;
-    AppConfig::instance().preview.lowResPreview = m_lowResPreview;
-    AppConfig::instance().preview.previewWidth = m_previewWidth;
-    AppConfig::instance().preview.previewFpsCap = m_previewFpsCap;
 }
 
 void VideoPreview::updateVideoWidgetGeometry() {
@@ -449,39 +416,20 @@ void VideoPreview::updateTopLevelOverlayGeometry() {
 }
 
 void VideoPreview::requestOverlayUpdate(bool force) {
+    Q_UNUSED(force)
     m_overlayDirty = true;
     if (m_hardwarePreview) {
         QWidget *target = m_topLevelOverlay;
         if (!target) return;
-        if (force) {
-            // Ensure overlay is visible and aligned — AI transcription may have
-            // fired entriesChanged while the overlay was hidden. Without an
-            // explicit show()/raise() Qt only schedules a paint on hidden
-            // windows and the subtitle block stays invisible in the preview.
-            if (isVisible()) {
-                updateTopLevelOverlayGeometry();
-                if (!target->isVisible()) target->show();
-                target->raise();
-            }
-            m_overlayGate.invalidate();
-            target->update();
-            return;
+        if (isVisible()) {
+            updateTopLevelOverlayGeometry();
+            if (!target->isVisible()) target->show();
+            target->raise();
         }
-        const int gateMs = effectiveFpsGateMs();
-        if (m_overlayGate.isValid() && m_overlayGate.elapsed() < gateMs) return;
-        m_overlayGate.restart();
         target->update();
         return;
     }
     // SW: subtitles are part of VideoPreview::paintEvent; just repaint.
-    if (force) {
-        m_overlayGate.invalidate();
-        update();
-        return;
-    }
-    const int gateMs = effectiveFpsGateMs();
-    if (m_overlayGate.isValid() && m_overlayGate.elapsed() < gateMs) return;
-    m_overlayGate.restart();
     update();
 }
 
@@ -569,31 +517,6 @@ void VideoPreview::reloadCurrentMedia(bool preservePosition) {
     update();
 }
 
-void VideoPreview::setLowResPreview(bool enabled) {
-    if (m_lowResPreview == enabled) return;
-    m_lowResPreview = enabled;
-    AppConfig::instance().preview.lowResPreview = enabled;
-    AppConfig::instance().save();
-    m_frameImage = QImage();
-    update();
-}
-void VideoPreview::setPreviewWidth(int width) {
-    width = qBound(360, width, 1920);
-    if (m_previewWidth == width) return;
-    m_previewWidth = width;
-    AppConfig::instance().preview.previewWidth = width;
-    AppConfig::instance().save();
-    m_frameImage = QImage();
-    invalidateLayoutCache();
-    update();
-}
-void VideoPreview::setPreviewFpsCap(int fps) {
-    fps = qBound(10, fps, 60);
-    if (m_previewFpsCap == fps) return;
-    m_previewFpsCap = fps;
-    AppConfig::instance().preview.previewFpsCap = fps;
-    AppConfig::instance().save();
-}
 void VideoPreview::setHardwarePreview(bool enabled) {
     if (m_hardwarePreview == enabled) return;
     m_hardwarePreview = enabled;
@@ -1078,13 +1001,13 @@ void VideoPreview::paintEvent(QPaintEvent *) {
         // HW zero-copy: video rendered by QVideoWidget (D3D surface), subtitles
         // by top-level window overlay (DWM composited above native surface).
         if (m_player->source().isEmpty()) { p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("No video loaded")); }
-        else if (!m_videoWidget || !m_videoWidget->isVisible()) { p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("GPU 硬體解碼中…")); p.setPen(UiTheme::textSecond()); QFont f = p.font(); f.setPointSizeF(8); p.setFont(f); p.drawText(display.adjusted(0, 20, 0, 20), Qt::AlignCenter, hardwareStatusText()); }
+        else if (!m_videoWidget || !m_videoWidget->isVisible()) { p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("GPU 解碼中…")); p.setPen(UiTheme::textSecond()); QFont f = p.font(); f.setPointSizeF(8); p.setFont(f); p.drawText(display.adjusted(0, 20, 0, 20), Qt::AlignCenter, hardwareStatusText()); }
         if (!m_currentMediaPath.isEmpty() && m_videoResolution.isValid()) {
             p.setRenderHint(QPainter::Antialiasing, false);
             QFont f = p.font(); f.setPointSizeF(7); p.setFont(f);
             QRect badgeRect(display.right() - 42, display.top() + 4, 38, 14);
             p.setBrush(QColor(0, 0, 0, 90)); p.setPen(QColor(255, 255, 255, 30)); p.drawRoundedRect(badgeRect, 3, 3);
-            p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("HW"));
+            p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("GPU"));
         }
         return;
     }
@@ -1093,7 +1016,7 @@ void VideoPreview::paintEvent(QPaintEvent *) {
         if (m_frameImage.size() == video.size()) {
             p.drawImage(video.topLeft(), m_frameImage);
         } else if (m_frameImage.width() < video.width()) {
-            // Upscaling: smooth it; downscaling is already fast-transformed in the worker.
+            // Upscaling: smooth it.
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(video, m_frameImage);
             p.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -1116,7 +1039,7 @@ void VideoPreview::paintEvent(QPaintEvent *) {
         QFont f = p.font(); f.setPointSizeF(7); p.setFont(f);
         QRect badgeRect(display.right() - 42, display.top() + 4, 38, 14);
         p.setBrush(QColor(0, 0, 0, 90)); p.setPen(QColor(255, 255, 255, 30)); p.drawRoundedRect(badgeRect, 3, 3);
-        p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("SW"));
+        p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("CPU"));
     }
     p.setRenderHint(QPainter::Antialiasing, false);
 }
@@ -1175,7 +1098,6 @@ void VideoPreview::applyPosition(qint64 posMs) {
     m_player->setPosition(pos);
     if (!m_seeking) m_slider->setValue(int(pos * SLIDER_MAX / m_player->duration()));
     m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_player->duration()));
-    m_overlayGate.invalidate();
     invalidateLayoutCache();
     m_overlayDirty = true;
     emit positionChanged(pos);
@@ -1211,18 +1133,13 @@ void VideoPreview::onPositionChanged(qint64 pos) {
     const qint64 key = (idx >= 0 && m_model) ? m_model->entryAt(idx).startMs : -1;
     const bool keyChanged = (key != m_lastSubtitleKey);
 
-    // Throttle slider / time label / editor broadcast to the fps cap; subtitle
-    // changes always go through immediately.
-    const int gateMs = effectiveFpsGateMs();
-    const bool gateElapsed = !m_overlayGate.isValid() || m_overlayGate.elapsed() >= gateMs;
-    const bool allowTick = keyChanged || gateElapsed;
-
+    // Playback ticks arrive at the source frame rate; forward them all.
+    // Subtitle lookup is O(log n), so per-tick cost stays low.
     if (!m_seeking && m_player->duration() > 0) {
-        if (allowTick) m_slider->setValue(int(pos * SLIDER_MAX / m_player->duration()));
+        m_slider->setValue(int(pos * SLIDER_MAX / m_player->duration()));
     }
-    if (allowTick) m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_player->duration()));
-    if (!m_seeking && allowTick) emit positionChanged(pos);
-    if (allowTick) m_overlayGate.restart();
+    m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_player->duration()));
+    if (!m_seeking) emit positionChanged(pos);
 
     if (keyChanged) {
         m_lastSubtitleKey = key;

@@ -70,9 +70,8 @@ WaveformWidget::WaveformWidget(QWidget *parent) : QWidget(parent) {
         if (m_paintPending) {
             m_paintPending = false;
             update();
-            int fps = qBound(10, AppConfig::instance().preview.previewFpsCap, 60);
-            int gate = qMax(16, 1000 / fps);
-            m_paintGate->start(gate);
+            constexpr int kGateMs = 33; // ~30 Hz repaint cap for the playhead
+            m_paintGate->start(kGateMs);
         }
     });
 }
@@ -133,12 +132,10 @@ void WaveformWidget::setPositionMs(qint64 ms) {
         if (ms < m_viewStart || ms > m_viewStart + viewLen)
             m_viewStart = qBound(qint64(0), ms - viewLen / 4, qMax(qint64(0), m_durationMs - viewLen));
     }
-    // Coalesce playhead repaints to previewFpsCap; drags and seeks stay immediate
+    // Coalesce playhead repaints to ~30 Hz; drags and seeks stay immediate
     // because they always run outside an active gate window.
-    // 讀取 AppConfig::preview.previewFpsCap 動態 gate，對 HW 疊加層同樣生效
     {
-        int fps = qBound(10, AppConfig::instance().preview.previewFpsCap, 60);
-        int gate = qMax(16, 1000 / fps);
+        constexpr int gate = 33; // ms
         if (!m_paintGate->isActive()) {
             update();
             m_paintGate->start(gate);

@@ -268,34 +268,14 @@ QWidget *MainWindow::buildWorkspace()
 
     auto *perf = new QHBoxLayout;
     perf->setSpacing(8);
-    m_lowResCheck = new QCheckBox(tr("Performance preview"), previewCard);
-    m_lowResCheck->setChecked(AppConfig::instance().preview.lowResPreview);
-    perf->addWidget(m_lowResCheck);
-    m_previewQualityCombo = new QComboBox(previewCard);
-    m_previewQualityCombo->addItem("480p", 480);
-    m_previewQualityCombo->addItem("640p", 640);
-    m_previewQualityCombo->addItem("720p", 720);
-    m_previewQualityCombo->addItem("960p", 960);
-    m_previewQualityCombo->addItem(tr("Original"), 0);
-    {
-        int index = m_previewQualityCombo->findData(AppConfig::instance().preview.previewWidth);
-        m_previewQualityCombo->setCurrentIndex(index >= 0 ? index : 1);
-    }
-    perf->addWidget(m_previewQualityCombo);
-    m_fpsLabel = new QLabel(tr("FPS"), previewCard);
-    perf->addWidget(m_fpsLabel);
-    m_previewFpsCombo = new QComboBox(previewCard);
-    m_previewFpsCombo->addItem("15", 15);
-    m_previewFpsCombo->addItem("24", 24);
-    m_previewFpsCombo->addItem("30", 30);
-    {
-        int index = m_previewFpsCombo->findData(AppConfig::instance().preview.previewFpsCap);
-        m_previewFpsCombo->setCurrentIndex(index >= 0 ? index : 1);
-    }
-    perf->addWidget(m_previewFpsCombo);
-    m_hardwareCheck = new QCheckBox(tr("GPU decode"), previewCard);
-    m_hardwareCheck->setChecked(AppConfig::instance().preview.hardwarePreview);
-    perf->addWidget(m_hardwareCheck);
+    m_decodeLabel = new QLabel(tr("Decode"), previewCard);
+    perf->addWidget(m_decodeLabel);
+    m_decodeCombo = new QComboBox(previewCard);
+    m_decodeCombo->addItem(tr("CPU"), false);
+    m_decodeCombo->addItem(tr("GPU"), true);
+    m_decodeCombo->setCurrentIndex(AppConfig::instance().preview.hardwarePreview ? 1 : 0);
+    m_decodeCombo->setToolTip(tr("Choose whether the CPU or the GPU decodes the preview video"));
+    perf->addWidget(m_decodeCombo);
     perf->addStretch();
     m_languageLabel = new QLabel(tr("Language"), previewCard);
     perf->addWidget(m_languageLabel);
@@ -309,9 +289,6 @@ QWidget *MainWindow::buildWorkspace()
     m_videoPreview->setMinimumSize(420, 250);
     m_videoPreview->setModel(m_model);
     m_videoPreview->setSubtitleStyle(m_model->style());
-    m_videoPreview->setLowResPreview(AppConfig::instance().preview.lowResPreview);
-    m_videoPreview->setPreviewWidth(AppConfig::instance().preview.previewWidth);
-    m_videoPreview->setPreviewFpsCap(AppConfig::instance().preview.previewFpsCap);
     m_videoPreview->setHardwarePreview(AppConfig::instance().preview.hardwarePreview);
     previewLayout->addWidget(m_videoPreview, 1);
 
@@ -489,28 +466,11 @@ void MainWindow::createSettingsPage()
     });
     connect(page, &SettingsDialog::previewConfigChanged, this, [this] {
         const auto &cfg = AppConfig::instance().preview;
-        if (m_lowResCheck) {
-            const QSignalBlocker blocker(m_lowResCheck);
-            m_lowResCheck->setChecked(cfg.lowResPreview);
-        }
-        if (m_previewQualityCombo) {
-            const QSignalBlocker blocker(m_previewQualityCombo);
-            const int index = m_previewQualityCombo->findData(cfg.lowResPreview ? cfg.previewWidth : 0);
-            m_previewQualityCombo->setCurrentIndex(index >= 0 ? index : 0);
-        }
-        if (m_previewFpsCombo) {
-            const QSignalBlocker blocker(m_previewFpsCombo);
-            const int index = m_previewFpsCombo->findData(cfg.previewFpsCap);
-            if (index >= 0) m_previewFpsCombo->setCurrentIndex(index);
-        }
-        if (m_hardwareCheck) {
-            const QSignalBlocker blocker(m_hardwareCheck);
-            m_hardwareCheck->setChecked(cfg.hardwarePreview);
+        if (m_decodeCombo) {
+            const QSignalBlocker blocker(m_decodeCombo);
+            m_decodeCombo->setCurrentIndex(cfg.hardwarePreview ? 1 : 0);
         }
         if (m_videoPreview) {
-            m_videoPreview->setLowResPreview(cfg.lowResPreview);
-            m_videoPreview->setPreviewWidth(cfg.previewWidth);
-            m_videoPreview->setPreviewFpsCap(cfg.previewFpsCap);
             m_videoPreview->setHardwarePreview(cfg.hardwarePreview);
         }
     });
@@ -624,33 +584,17 @@ void MainWindow::connectSignals()
     connect(m_safeFrameCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (index >= 0) m_videoPreview->setSafeFrame(m_safeFrameCombo->itemData(index).toInt());
     });
-    connect(m_lowResCheck, &QCheckBox::toggled, this, [this](bool on) {
-        m_videoPreview->setLowResPreview(on);
-        m_previewQualityCombo->setEnabled(on);
-    });
-    connect(m_previewQualityCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+    connect(m_decodeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (index < 0) return;
-        const int width = m_previewQualityCombo->itemData(index).toInt();
-        m_videoPreview->setLowResPreview(width != 0);
-        if (m_lowResCheck) {
-            const QSignalBlocker blocker(m_lowResCheck);
-            m_lowResCheck->setChecked(width != 0);
-        }
-        if (width > 0) m_videoPreview->setPreviewWidth(width);
-    });
-    connect(m_previewFpsCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (index >= 0) m_videoPreview->setPreviewFpsCap(m_previewFpsCombo->itemData(index).toInt());
-    });
-    connect(m_hardwareCheck, &QCheckBox::toggled, this, [this](bool on) {
-        m_videoPreview->setHardwarePreview(on);
+        m_videoPreview->setHardwarePreview(m_decodeCombo->itemData(index).toBool());
     });
     connect(m_videoPreview, &VideoPreview::subtitlePositionEdited,
             this, &MainWindow::onSubtitlePositionEdited);
     connect(m_videoPreview, &VideoPreview::hardwareDecodeFailed, this, [this](const QString &reason) {
-        updateStatusBar(tr("Hardware decoding failed; using CPU: %1").arg(reason.left(100)));
-        if (m_hardwareCheck) {
-            const QSignalBlocker blocker(m_hardwareCheck);
-            m_hardwareCheck->setChecked(false);
+        updateStatusBar(tr("GPU decoding failed; using CPU: %1").arg(reason.left(100)));
+        if (m_decodeCombo) {
+            const QSignalBlocker blocker(m_decodeCombo);
+            m_decodeCombo->setCurrentIndex(0); // CPU
         }
     });
     connect(m_model, &SubtitleModel::entriesChanged, m_waveform,
@@ -746,19 +690,18 @@ void MainWindow::retranslateUi()
         label->setText(tr("Drop a video anywhere in this window, or choose a file to begin."));
     if (auto *label = findChild<QLabel *>(QStringLiteral("emptyHint")))
         label->setText(tr("Your media and subtitles stay on this computer."));
-    if (m_lowResCheck) m_lowResCheck->setText(tr("Performance preview"));
-    if (m_hardwareCheck) m_hardwareCheck->setText(tr("GPU decode"));
-    if (m_fpsLabel) m_fpsLabel->setText(tr("FPS"));
+    if (m_decodeLabel) m_decodeLabel->setText(tr("Decode"));
+    if (m_decodeCombo) {
+        m_decodeCombo->setItemText(0, tr("CPU"));
+        m_decodeCombo->setItemText(1, tr("GPU"));
+        m_decodeCombo->setToolTip(tr("Choose whether the CPU or the GPU decodes the preview video"));
+    }
     if (m_languageLabel) m_languageLabel->setText(tr("Language"));
     if (m_previewLabel) m_previewLabel->setText(tr("Preview"));
     if (m_safeFrameLabel) m_safeFrameLabel->setText(tr("Safe area"));
     if (m_safeFrameCombo) {
         m_safeFrameCombo->setItemText(0, tr("Off"));
         m_safeFrameCombo->setItemText(1, tr("General safe area"));
-    }
-    if (m_previewQualityCombo) {
-        const int originalIndex = m_previewQualityCombo->findData(0);
-        if (originalIndex >= 0) m_previewQualityCombo->setItemText(originalIndex, tr("Original"));
     }
     if (m_fileNameLabel && m_currentVideoPath.isEmpty()) m_fileNameLabel->setText(tr("Open a video to begin"));
     if (m_timelineLabel) m_timelineLabel->setText(tr("Timeline"));

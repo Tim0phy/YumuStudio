@@ -154,13 +154,15 @@ void AppConfig::load() {
     s->endGroup();
 
     s->beginGroup("Preview");
-    preview.lowResPreview  = s->value("lowResPreview", true).toBool();
-    preview.previewWidth   = s->value("previewWidth", 640).toInt();
-    preview.previewFpsCap  = s->value("previewFpsCap", 24).toInt();
+    // Drop legacy low-res / fps-cap keys; preview now always uses the source
+    // resolution and frame rate.
+    s->remove("lowResPreview");
+    s->remove("previewWidth");
+    s->remove("previewFpsCap");
     if (s->contains("hardwarePreview")) {
         preview.hardwarePreview = s->value("hardwarePreview").toBool();
     } else {
-        // 首次啟動：若快速檢測到 GPU (NVIDIA 或 Vulkan 運行庫) 則自動開啟硬解
+        // 首次啟動：若快速檢測到 GPU (NVIDIA 或 Vulkan 運行庫) 則自動選 GPU 解碼
         const bool hasNvidia = HardwareProbe::hasNvidiaGpuQuick();
         const bool hasVulkan = HardwareProbe::vulkanRuntimeQuick();
         const bool hasGpu = hasNvidia || hasVulkan;
@@ -170,9 +172,6 @@ void AppConfig::load() {
         s->setValue("hardwarePreview", preview.hardwarePreview);
         s->sync();
     }
-    // clamp to sane ranges
-    preview.previewWidth = qBound(360, preview.previewWidth, 1920);
-    preview.previewFpsCap = qBound(10, preview.previewFpsCap, 60);
     preview.volume = qBound(0.0f, s->value("volume", 1.0f).toFloat(), 1.0f);
     preview.muted  = s->value("muted", false).toBool();
     s->endGroup();
@@ -261,9 +260,9 @@ void AppConfig::save() {
     s->endGroup();
 
     s->beginGroup("Preview");
-    s->setValue("lowResPreview", preview.lowResPreview);
-    s->setValue("previewWidth", preview.previewWidth);
-    s->setValue("previewFpsCap", preview.previewFpsCap);
+    s->remove("lowResPreview");
+    s->remove("previewWidth");
+    s->remove("previewFpsCap");
     s->setValue("hardwarePreview", preview.hardwarePreview);
     s->setValue("volume", preview.volume);
     s->setValue("muted", preview.muted);

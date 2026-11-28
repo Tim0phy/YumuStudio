@@ -15,8 +15,8 @@ int main(int argc, char *argv[]) {
     app.setOrganizationName("YumuStudio");
 
     AppConfig::instance().load();
-    // Apply hardware decode preference globally before any QMediaPlayer is
-    // created. HW ON: d3d11va chain; HW OFF: unset -> Qt default (SW + fallback)
+    // Apply decode-device preference globally before any QMediaPlayer is
+    // created. GPU: d3d11va chain; CPU: unset -> Qt default (software + fallback)
     {
         const bool hw = AppConfig::instance().preview.hardwarePreview;
         if (hw) {

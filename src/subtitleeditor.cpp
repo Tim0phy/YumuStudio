@@ -220,10 +220,9 @@ void SubtitleEditor::refreshTable() {
 
 void SubtitleEditor::highlightAtMs(qint64 posMs) {
     if (!m_model) return;
-    // 節流：與 previewFpsCap 同步，避免 4K 60fps 下每 tick 觸發 O(n) 掃描與選行導致 UI 掉幀
+    // 節流：避免 4K 60fps 下每 tick 觸發 O(n) 掃描與選行導致 UI 掉幀
     {
-        int fps = qBound(10, AppConfig::instance().preview.previewFpsCap, 60);
-        int gate = qMax(40, 1000 / fps);
+        constexpr int gate = 40; // ms，約 25Hz 上限
         if (m_highlightGate.isValid() && m_highlightGate.elapsed() < gate) {
             const int cur = m_table->currentRow();
             if (cur >= 0 && cur < m_model->rowCount()) {
