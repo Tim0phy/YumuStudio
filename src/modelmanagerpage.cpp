@@ -298,7 +298,8 @@ QWidget *ModelManagerPage::buildModelsCard()
     m_search->setClearButtonEnabled(true);
     filters->addWidget(m_search, 2);
     m_languageFilter = new QComboBox(card);
-    m_languageFilter->setMinimumWidth(150);
+    m_languageFilter->setMinimumWidth(230);
+    m_languageFilter->setMaxVisibleItems(12);
     filters->addWidget(m_languageFilter);
     m_onlyInstalled = new QCheckBox(tr("Installed only"), card);
     filters->addWidget(m_onlyInstalled);
@@ -329,6 +330,7 @@ QWidget *ModelManagerPage::buildModelsCard()
     m_detailStatus->setObjectName("statusPill");
     m_detailStatus->setWordWrap(true);
     m_quantCombo = new QComboBox(detail);
+    m_quantCombo->setMaxVisibleItems(8);
     m_downloadProgress = new QProgressBar(detail);
     m_downloadProgress->setRange(0, 100);
     m_downloadProgress->hide();

@@ -1,10 +1,18 @@
 #include "stylepreviewwidget.h"
 #include "uitheme.h"
 #include <QPainter>
+#include <QPainterPath>
 #include <QFontMetrics>
+#include <algorithm>
+
+// The preview renders on a dark, video-like stage (deep slate with a warm
+// horizon glow and a vignette) so white / yellow subtitle text reads the way
+// it will burned into a film frame, in both the large preview and the small
+// gallery thumbnails.
 
 StylePreviewWidget::StylePreviewWidget(QWidget *parent) : QWidget(parent) {
-    setMinimumHeight(110);
+    setMinimumHeight(120);
+    setAttribute(Qt::WA_StyledBackground, false);
     m_text  = tr("Preview subtitle text");
     m_trans = tr("Translation preview");
 }
@@ -24,10 +32,60 @@ void StylePreviewWidget::setSampleText(const QString &t, const QString &r) {
     m_text = t; m_trans = r; update();
 }
 
+void StylePreviewWidget::setSelected(bool on) {
+    if (m_selected == on) return;
+    m_selected = on;
+    update();
+}
+
+void StylePreviewWidget::paintStage(QPainter &p, const QRectF &r) const {
+    // Clip everything to the rounded stage rect.
+    QPainterPath clip;
+    clip.addRoundedRect(r, 10, 10);
+    p.save();
+    p.setClipPath(clip);
+
+    // Vertical gradient: overcast slate up top sinking into near-black ground.
+    QLinearGradient sky(r.topLeft(), r.bottomLeft());
+    sky.setColorAt(0.00, QColor(58, 63, 77));
+    sky.setColorAt(0.42, QColor(41, 45, 56));
+    sky.setColorAt(0.78, QColor(23, 25, 32));
+    sky.setColorAt(1.00, QColor(15, 16, 21));
+    p.fillRect(r, sky);
+
+    // Warm horizon glow, low and wide — like a lit scene or city night.
+    QRadialGradient glow(QPointF(r.x() + r.width() * 0.5, r.y() + r.height() * 0.72),
+                         r.width() * 0.62);
+    glow.setColorAt(0.0, QColor(226, 176, 105, 88));
+    glow.setColorAt(0.45, QColor(226, 176, 105, 26));
+    glow.setColorAt(1.0, QColor(226, 176, 105, 0));
+    p.fillRect(r, glow);
+
+    // Cool light leak from upper-left; keeps the stage from feeling flat.
+    QRadialGradient cool(QPointF(r.x() + r.width() * 0.18, r.y() + r.height() * 0.10),
+                         r.width() * 0.55);
+    cool.setColorAt(0.0, QColor(150, 180, 220, 46));
+    cool.setColorAt(1.0, QColor(150, 180, 220, 0));
+    p.fillRect(r, cool);
+
+    // Vignette: corners sink away.
+    QRadialGradient vig(r.center(), r.width() * 0.72);
+    vig.setColorAt(0.62, QColor(0, 0, 0, 0));
+    vig.setColorAt(1.0, QColor(0, 0, 0, 120));
+    p.fillRect(r, vig);
+
+    p.restore();
+
+    // Hairline inner stroke so the stage reads as a distinct surface.
+    p.setPen(QPen(QColor(255, 255, 255, 26), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+}
+
 void StylePreviewWidget::drawOutlinedText(QPainter &p, const QString &txt,
-                                          QColor fg, QRect rect, int flags)
+                                          QColor fg, QRectF rect, int flags)
 {
-    int ow = m_style.outlineWidth;
+    const int ow = m_style.outlineWidth;
     if (m_style.shadowWidth > 0 && m_style.shadowOpacity > 0) {
         QColor sc = m_style.shadowColor.isValid() ? m_style.shadowColor : QColor(0, 0, 0);
         sc.setAlpha(qBound(0, m_style.shadowOpacity * 255 / 100, 255));
@@ -45,106 +103,126 @@ void StylePreviewWidget::drawOutlinedText(QPainter &p, const QString &txt,
     p.drawText(rect, flags, txt);
 }
 
+// Draws the subtitle sample centred horizontally, placed vertically per the
+// style's position. fitToBox scales fonts to the stage (thumbnails); otherwise
+// the style's real sizes are used (main preview).
+void StylePreviewWidget::drawSubtitleBlock(QPainter &p, const QRectF &stage, bool fitToBox) {
+    const QString main = m_text.isEmpty() ? QStringLiteral("Aa") : m_text;
+    const bool bilingual = m_style.bilingualEnabled && !m_trans.isEmpty();
+
+    QFont mainFont(m_style.fontFamily);
+    mainFont.setBold(m_style.bold);
+    mainFont.setItalic(m_style.italic);
+    QFont transFont(m_style.fontFamily);
+    transFont.setBold(m_style.bold);
+
+    if (fitToBox) {
+        int px = qMax(9, int(stage.height() * (bilingual ? 0.26 : 0.34)));
+        for (;;) {
+            mainFont.setPixelSize(px);
+            transFont.setPixelSize(qMax(7, int(px * 0.62)));
+            QFontMetrics fm(mainFont);
+            int w = fm.horizontalAdvance(main);
+            if (bilingual)
+                w = qMax(w, QFontMetrics(transFont).horizontalAdvance(m_trans));
+            if (w <= stage.width() - 20 || px <= 9) break;
+            --px;
+        }
+    } else {
+        mainFont.setPointSize(m_style.fontSize);
+        transFont.setPointSize(m_style.bilingualFontSize);
+    }
+
+    const QFontMetrics mainFm(mainFont);
+    const QFontMetrics transFm(transFont);
+    const int lineH  = mainFm.height() + 4;
+    const int blineH = transFm.height() + 2;
+    const int blockH = lineH + (bilingual ? blineH : 0);
+
+    const int margin = fitToBox ? qMax(6, int(stage.height() * 0.10)) : m_style.marginV;
+    int top;
+    if (m_style.posY >= 0.0) {
+        top = int(m_style.posY * stage.height()) - blockH / 2;
+    } else if (m_style.position == 1) {
+        top = int(stage.y()) + margin;
+    } else if (m_style.position == 2) {
+        top = int(stage.y() + (stage.height() - blockH) / 2);
+    } else {
+        top = int(stage.y() + stage.height()) - margin - blockH;
+    }
+    top = qBound(int(stage.y()) + 2, top, int(stage.y() + stage.height()) - blockH - 2);
+
+    int xShift = 0;
+    if (m_style.posY >= 0.0)
+        xShift = int(m_style.posX * stage.width() - stage.width() / 2);
+
+    const QRectF mainRect(stage.x() + xShift, top, stage.width(), lineH);
+    const QRectF transRect(stage.x() + xShift, top + lineH, stage.width(), blineH);
+
+    // Background box behind the whole block, sized to the widest line.
+    if (m_style.showBg) {
+        int tw = mainFm.horizontalAdvance(main);
+        if (bilingual) tw = qMax(tw, transFm.horizontalAdvance(m_trans));
+        const int padX = fitToBox ? 8 : 10;
+        const QRectF box(stage.x() + (stage.width() - tw) / 2 + xShift - padX,
+                         top - 2, tw + padX * 2, blockH + 4);
+        const QColor bg = m_style.bgColor.isValid() ? m_style.bgColor : QColor(0, 0, 0, 180);
+        p.setPen(Qt::NoPen);
+        p.setBrush(bg);
+        p.drawRoundedRect(box, 4, 4);
+    }
+
+    if (bilingual) {
+        p.setFont(transFont);
+        drawOutlinedText(p, m_trans, m_style.bilingualColor, transRect,
+                         Qt::AlignHCenter | Qt::AlignVCenter);
+    }
+    p.setFont(mainFont);
+    drawOutlinedText(p, main, m_style.textColor.isValid() ? m_style.textColor : QColor(Qt::white),
+                     mainRect, Qt::AlignHCenter | Qt::AlignVCenter);
+}
+
+void StylePreviewWidget::drawSelectionBadge(QPainter &p, const QRectF &stage) const {
+    const qreal r = 11;
+    const QPointF c(stage.right() - r - 7, stage.top() + r + 7);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 110));                       // soft shadow for separation
+    p.drawEllipse(c + QPointF(0, 1.2), r + 0.5, r + 0.5);
+    p.setBrush(UiTheme::accent());
+    p.drawEllipse(c, r, r);
+    p.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    QPainterPath check;
+    check.moveTo(c.x() - 4.4, c.y() + 0.2);
+    check.lineTo(c.x() - 1.2, c.y() + 3.4);
+    check.lineTo(c.x() + 4.6, c.y() - 3.7);
+    p.drawPath(check);
+}
+
 void StylePreviewWidget::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), UiTheme::panelHover());
+    p.setRenderHint(QPainter::TextAntialiasing);
+
+    const QRectF stage = QRectF(rect());
+    paintStage(p, stage);
+
+    // Clip text to the rounded stage.
+    QPainterPath clipPath;
+    clipPath.addRoundedRect(stage, 10, 10);
+    p.setClipPath(clipPath);
 
     if (m_thumbnail) {
-        // Gallery strip: one centred line, pixel-sized from widget height so
-        // high-DPI scaling can never blow it out of the strip. If the strip
-        // is narrow, shrink the font until the whole sample fits: the preset
-        // must always display completely, never clipped.
-        const QString txt = m_text.isEmpty() ? QStringLiteral("Aa") : m_text;
-        int px = qMax(9, int(height() * 0.30));
-        QFont f(m_style.fontFamily);
-        f.setBold(m_style.bold);
-        f.setItalic(m_style.italic);
-        QFontMetrics fm(f);
-        for (;;) {
-            f.setPixelSize(px);
-            fm = QFontMetrics(f);
-            if (fm.horizontalAdvance(txt) <= width() - 20 || px <= 10) break;
-            px -= 2;
-        }
-        p.setFont(f);
-        const int tw = fm.horizontalAdvance(txt);
-        const int lineH = fm.height();
-        const QRect line((width() - tw) / 2 - 8, (height() - lineH) / 2 - 2,
-                         tw + 16, lineH + 4);
-        if (m_style.showBg) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(m_style.bgColor.isValid() ? m_style.bgColor : QColor(0, 0, 0, 180));
-            p.drawRoundedRect(line, 3, 3);
-        }
-        // Thin the outline for the small strip; full width would blob.
+        // Clamp outline/shadow so tiny text stays legible.
         const SubtitleStyle saved = m_style;
         m_style.outlineWidth = qMin(m_style.outlineWidth, 2);
-        m_style.shadowWidth = qMin(m_style.shadowWidth, 1);
-        drawOutlinedText(p, txt, m_style.textColor.isValid() ? m_style.textColor : QColor(Qt::white),
-                         rect(), Qt::AlignHCenter | Qt::AlignVCenter);
+        m_style.shadowWidth  = qMin(m_style.shadowWidth, 1);
+        drawSubtitleBlock(p, stage, /*fitToBox=*/true);
         m_style = saved;
+        if (m_selected)
+            drawSelectionBadge(p, stage);
         return;
     }
 
-    // Main subtitle font
-    QFont f(m_style.fontFamily, m_style.fontSize);
-    f.setBold(m_style.bold);
-    f.setItalic(m_style.italic);
-    p.setFont(f);
-
-    const int margin  = m_style.marginV;
-    const int lineH   = m_style.fontSize + 8;
-    const int blineH  = m_style.bilingualFontSize + 6;
-    const bool hasTrans = m_style.bilingualEnabled && !m_trans.isEmpty();
-
-    // Free placement (dragged in the video preview): block centred at
-    // (posX, posY); otherwise follow the bottom/top preset via marginV.
-    int baseY;
-    int xShift = 0;
-    if (m_style.posY >= 0.0) {
-        const int blockH = lineH + (hasTrans ? blineH + 2 : 0);
-        const int centreY = int(m_style.posY * height());
-        baseY = hasTrans
-            ? centreY + blockH / 2 - blineH            // translation line top
-            : centreY - lineH / 2;                     // main line top
-        xShift = int(m_style.posX * width()) - width() / 2;
-    } else if (m_style.position == 1) {
-        baseY = margin;
-    } else if (m_style.position == 2) {
-        baseY = height() / 2 - lineH / 2;
-    } else {
-        baseY = height() - margin - lineH;
-    }
-    if (hasTrans && m_style.posY < 0.0 && m_style.position == 1)
-        baseY += lineH + 2;   // top preset: translation stacked below the main line
-
-    // Draw bilingual line first (below main)
-    if (hasTrans) {
-        QFont tf(m_style.fontFamily, m_style.bilingualFontSize);
-        tf.setBold(m_style.bold);
-        p.setFont(tf);
-        int blineH2 = m_style.bilingualFontSize + 6;
-
-        if (m_style.showBg) {
-            QFontMetrics bfm(tf);
-            int bw = bfm.horizontalAdvance(m_trans) + 20;
-            p.fillRect(xShift + (width()-bw)/2, baseY - 2, bw, blineH2 + 4, m_style.bgColor);
-        }
-        drawOutlinedText(p, m_trans, m_style.bilingualColor,
-                         QRect(xShift, baseY, width(), blineH2),
-                         Qt::AlignHCenter | Qt::AlignVCenter);
-        baseY -= blineH2 + 2;
-        p.setFont(f);
-    }
-
-    // Main subtitle
-    QFontMetrics fm(f);
-    if (m_style.showBg) {
-        int bw = fm.horizontalAdvance(m_text) + 20;
-        p.fillRect(xShift + (width()-bw)/2, baseY - 2, bw, lineH + 4, m_style.bgColor);
-    }
-    drawOutlinedText(p, m_text, m_style.textColor,
-                     QRect(xShift, baseY, width(), lineH),
-                     Qt::AlignHCenter | Qt::AlignVCenter);
+    drawSubtitleBlock(p, stage, /*fitToBox=*/false);
 }

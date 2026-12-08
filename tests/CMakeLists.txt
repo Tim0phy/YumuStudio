@@ -14,7 +14,7 @@ function(yumu_add_test name)
     target_link_libraries(${name} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Test)
     target_compile_options(${name} PRIVATE /utf-8 /Zc:__cplusplus)
     target_compile_definitions(${name} PRIVATE
-        APP_VERSION="2.0.0"
+        APP_VERSION="${CMAKE_PROJECT_VERSION}"
         APP_NAME="Yumu Studio"
         NOMINMAX
         WIN32_LEAN_AND_MEAN
@@ -76,6 +76,32 @@ yumu_add_test(tst_subtitlecore
 
 file(GLOB YUMU_UI_SOURCES "${CMAKE_SOURCE_DIR}/src/*.cpp" "${CMAKE_SOURCE_DIR}/src/*.h")
 list(REMOVE_ITEM YUMU_UI_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp")
+yumu_add_test(tst_wheelguard
+    tst_wheelguard.cpp
+    "${CMAKE_SOURCE_DIR}/src/wheelguard.cpp"
+)
+
+yumu_add_test(tst_scrubbercues
+    tst_scrubbercues.cpp
+    "${CMAKE_SOURCE_DIR}/src/subtitlemodel.cpp"
+)
+
+yumu_add_test(tst_scrubcoalescer
+    tst_scrubcoalescer.cpp
+)
+
+yumu_add_test(tst_appupdate
+    tst_appupdate.cpp
+    "${CMAKE_SOURCE_DIR}/src/appupdatechecker.cpp"
+    "${CMAKE_SOURCE_DIR}/src/appupdateinstaller.cpp"
+    "${CMAKE_SOURCE_DIR}/src/appconfig.cpp"
+    "${CMAKE_SOURCE_DIR}/src/hardwareprobe.cpp"
+)
+target_compile_definitions(tst_appupdate PRIVATE
+    YUMU_UPDATER_BIN="$<TARGET_FILE:yumu-updater>"
+)
+add_dependencies(tst_appupdate yumu-updater)
+
 yumu_add_test(tst_ui_smoke
     tst_ui_smoke.cpp
     ${YUMU_UI_SOURCES}

@@ -9,21 +9,27 @@ public:
     void setStyle(const SubtitleStyle &s);
     void setSampleText(const QString &t, const QString &trans = {});
     void retranslateUi();
-    // Thumbnail mode: DPI-independent single-line gallery render. Uses pixel
-    // fonts sized from the widget height (point sizes scale with system DPI
-    // and overflow small strips), centres the line, and clamps outline width.
+    // Thumbnail mode: compact single-glance gallery tile on a dark stage.
+    // fitToBox font scaling, compact margins, selection badge support.
     void setThumbnailMode(bool on) { m_thumbnail = on; update(); }
-    QSize sizeHint() const override { return {420, 130}; }
+    // Thumbnail-only: show the accent check badge (set from the owning card
+    // button whenever the card's checked state changes).
+    void setSelected(bool on);
+    QSize sizeHint() const override { return {420, 220}; }
 
 protected:
     void paintEvent(QPaintEvent *) override;
 
 private:
+    void paintStage(QPainter &p, const QRectF &stage) const;
+    void drawSubtitleBlock(QPainter &p, const QRectF &stage, bool fitToBox);
+    void drawSelectionBadge(QPainter &p, const QRectF &stage) const;
+    void drawOutlinedText(QPainter &p, const QString &txt,
+                          QColor fg, QRectF rect, int flags);
+
     SubtitleStyle m_style;
     QString       m_text;
     QString       m_trans;
     bool          m_thumbnail = false;
-
-    void drawOutlinedText(QPainter &p, const QString &txt,
-                          QColor fg, QRect rect, int flags);
+    bool          m_selected  = false;
 };

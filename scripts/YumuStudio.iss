@@ -4,7 +4,7 @@
 ;   ISCC scripts\YumuStudio.iss
 
 #define MyAppName "Yumu Studio"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.2"
 #define MyAppPublisher "YumuStudio"
 #define MyAppExeName "YumuStudio.exe"
 #define MyAppSourceDir "..\YumuStudio_Portable"
@@ -22,6 +22,8 @@ OutputBaseFilename=YumuStudio-{#MyAppVersion}-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+CloseApplications=yes
+RestartApplications=yes
 PrivilegesRequiredOverridesAllowed=dialog
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -51,6 +53,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Tasks: launch
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifnotsilent
 
 [UninstallDelete]
 ; Keep user downloads/settings? The portable package stores them inside the app folder by default.

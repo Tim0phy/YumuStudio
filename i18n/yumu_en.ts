@@ -5865,5 +5865,253 @@
 <source>Choose whether the CPU or the GPU decodes the preview video</source>
 <translation>Choose whether the CPU or the GPU decodes the preview video</translation>
 </message>
+<message>
+<source>置頂</source>
+<translation>Top</translation>
+</message>
+<message>
+<source>自訂位置</source>
+<translation>Custom position</translation>
+</message>
+<message>
+<source>尚未儲存任何樣式</source>
+<translation>No saved styles yet</translation>
+</message>
+<message>
+<source>微調字幕樣式後，按「存為我的樣式」，即可在這裡一鍵套用。</source>
+<translation>Fine-tune the subtitle style, press “Save as my style”, and it will live here under “My Styles”.</translation>
+</message>
+<message>
+<source>底色</source>
+<translation>Background</translation>
+</message>
+<message>
+<source>底部</source>
+<translation>Bottom</translation>
+</message>
+<message>
+<source>純文字</source>
+<translation>Plain text</translation>
+</message>
+<message>
+<source>置中</source>
+<translation>Center</translation>
+</message>
+<message>
+<source>雙語</source>
+<translation>Bilingual</translation>
+</message>
+<message>
+<source>Applying portable update…</source>
+<translation>Applying portable update…</translation>
+</message>
+<message>
+<source>Automatic installation is unavailable for this release. Open the release page to download it manually.</source>
+<translation>Automatic installation is unavailable for this release. Open the release page to download it manually.</translation>
+</message>
+<message>
+<source>Cannot write update file: %1</source>
+<translation>Cannot write update file: %1</translation>
+</message>
+<message>
+<source>Check for updates</source>
+<translation>Check for updates</translation>
+</message>
+<message>
+<source>Checking for updates…</source>
+<translation>Checking for updates…</translation>
+</message>
+<message>
+<source>Checking…</source>
+<translation>Checking…</translation>
+</message>
+<message>
+<source>Checksum URL is not from a trusted host.</source>
+<translation>Checksum URL is not from a trusted host.</translation>
+</message>
+<message>
+<source>Click to review and install %1</source>
+<translation>Click to review and install %1</translation>
+</message>
+<message>
+<source>Could not find SHA-256 checksum for %1.</source>
+<translation>Could not find SHA-256 checksum for %1.</translation>
+</message>
+<message>
+<source>Could not reach GitHub Releases.</source>
+<translation>Could not reach GitHub Releases.</translation>
+</message>
+<message>
+<source>Current version: %1</source>
+<translation>Current version: %1</translation>
+</message>
+<message>
+<source>Download &amp; Install</source>
+<translation>Download &amp; Install</translation>
+</message>
+<message>
+<source>Download failed: %1</source>
+<translation>Download failed: %1</translation>
+</message>
+<message>
+<source>Downloading %1…</source>
+<translation>Downloading %1…</translation>
+</message>
+<message>
+<source>Downloading update… %1 / %2 MB (%3%)</source>
+<translation>Downloading update… %1 / %2 MB (%3%)</translation>
+</message>
+<message>
+<source>Downloading update… %1 MB</source>
+<translation>Downloading update… %1 MB</translation>
+</message>
+<message>
+<source>Extracting portable update…</source>
+<translation>Extracting portable update…</translation>
+</message>
+<message>
+<source>Failed to create extraction folder.</source>
+<translation>Failed to create extraction folder.</translation>
+</message>
+<message>
+<source>Failed to create update staging directory.</source>
+<translation>Failed to create update staging directory.</translation>
+</message>
+<message>
+<source>Failed to download release checksums: %1</source>
+<translation>Failed to download release checksums: %1</translation>
+</message>
+<message>
+<source>Failed to extract the portable update archive.</source>
+<translation>Failed to extract the portable update archive.</translation>
+</message>
+<message>
+<source>Failed to extract the portable update archive: %1</source>
+<translation>Failed to extract the portable update archive: %1</translation>
+</message>
+<message>
+<source>Failed to launch the installer.</source>
+<translation>Failed to launch the installer.</translation>
+</message>
+<message>
+<source>Failed to launch the portable updater.</source>
+<translation>Failed to launch the portable updater.</translation>
+</message>
+<message>
+<source>Failed to stage portable updater helper.</source>
+<translation>Failed to stage portable updater helper.</translation>
+</message>
+<message>
+<source>Fetching release checksums…</source>
+<translation>Fetching release checksums…</translation>
+</message>
+<message>
+<source>Finish or cancel the active task before installing an update.</source>
+<translation>Finish or cancel the active task before installing an update.</translation>
+</message>
+<message>
+<source>Launching installer…</source>
+<translation>Launching installer…</translation>
+</message>
+<message>
+<source>No release notes provided.</source>
+<translation>No release notes provided.</translation>
+</message>
+<message>
+<source>No trusted download package is available for this release.</source>
+<translation>No trusted download package is available for this release.</translation>
+</message>
+<message>
+<source>Portable package</source>
+<translation>Portable package</translation>
+</message>
+<message>
+<source>Portable updater helper (yumu-updater.exe) was not found.</source>
+<translation>Portable updater helper (yumu-updater.exe) was not found.</translation>
+</message>
+<message>
+<source>Preparing update…</source>
+<translation>Preparing update…</translation>
+</message>
+<message>
+<source>Release notes</source>
+<translation>Release notes</translation>
+</message>
+<message>
+<source>Release page</source>
+<translation>Release page</translation>
+</message>
+<message>
+<source>SHA-256 verification failed. The downloaded file was removed.</source>
+<translation>SHA-256 verification failed. The downloaded file was removed.</translation>
+</message>
+<message>
+<source>Software Update</source>
+<translation>Software Update</translation>
+</message>
+<message>
+<source>Temporary directory is unsafe for downloading updates.</source>
+<translation>Temporary directory is unsafe for downloading updates.</translation>
+</message>
+<message>
+<source>This release does not include a SHA-256 checksum. Please download it manually from GitHub Releases.</source>
+<translation>This release does not include a SHA-256 checksum. Please download it manually from GitHub Releases.</translation>
+</message>
+<message>
+<source>Up to date</source>
+<translation>Up to date</translation>
+</message>
+<message>
+<source>Update %1</source>
+<translation>Update %1</translation>
+</message>
+<message>
+<source>Update archive contains unsafe paths or symbolic links.</source>
+<translation>Update archive contains unsafe paths or symbolic links.</translation>
+</message>
+<message>
+<source>Update archive does not contain YumuStudio.exe.</source>
+<translation>Update archive does not contain YumuStudio.exe.</translation>
+</message>
+<message>
+<source>Update available: %1</source>
+<translation>Update available: %1</translation>
+</message>
+<message>
+<source>Update cancelled.</source>
+<translation>Update cancelled.</translation>
+</message>
+<message>
+<source>Update check failed</source>
+<translation>Update check failed</translation>
+</message>
+<message>
+<source>Update check failed.</source>
+<translation>Update check failed.</translation>
+</message>
+<message>
+<source>Update package filename is invalid.</source>
+<translation>Update package filename is invalid.</translation>
+</message>
+<message>
+<source>Verifying SHA-256 checksum…</source>
+<translation>Verifying SHA-256 checksum…</translation>
+</message>
+<message>
+<source>Version %1 → %2</source>
+<translation>Version %1 → %2</translation>
+</message>
+<message>
+<source>Windows installer</source>
+<translation>Windows installer</translation>
+</message>
+<message>
+<source>Changes discarded</source>
+<translation>Changes discarded</translation>
+</message>
+<message>
+<source>Settings saved</source>
+<translation>Settings saved</translation>
+</message>
 </context>
 </TS>

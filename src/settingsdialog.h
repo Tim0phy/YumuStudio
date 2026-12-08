@@ -7,6 +7,7 @@
 class QCheckBox;
 class QComboBox;
 class QFrame;
+class QKeyEvent;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -33,11 +34,20 @@ public:
     CorrectionParams correctionParams() const;
 
     void showPage(int index);
+    int currentPage() const;
+    void setUpdateCheckStatus(const QString &text, bool checking = false);
+
+public slots:
+    void done(int r) override;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override;
 
 signals:
     void languageChanged();
     void appearanceChanged();
     void previewConfigChanged();
+    void checkForUpdatesRequested();
 
 private:
     void buildUi();
@@ -57,6 +67,8 @@ private:
     QComboBox *m_theme = nullptr;
     QCheckBox *m_checkUpdates = nullptr;
     QCheckBox *m_checkAppUpdates = nullptr;
+    QPushButton *m_checkUpdatesNowBtn = nullptr;
+    QLabel *m_updateStatusLabel = nullptr;
     QCheckBox *m_preventSleep = nullptr;
     QCheckBox *m_learnMistakes = nullptr;
     QSpinBox *m_mistakeThreshold = nullptr;

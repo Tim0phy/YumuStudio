@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QPair>
+#include <functional>
 #include <QFontComboBox>
 #include <QStackedWidget>
 #include <QLabel>
@@ -142,6 +143,92 @@ static QFrame *groupCard(QWidget *parent, const QString &title, QVBoxLayout **ou
     return card;
 }
 
+// Short, auto-generated descriptor of a style, e.g. "描邊 · 粗體 · 底部".
+// Tells the user what the style *does* at a glance, for both presets and
+// their own saved styles. Elided by the caller if too wide.
+QString SubtitleStyleCard::styleDescriptor(const SubtitleStyle &s) {
+    QStringList parts;
+    if (s.showBg) parts << tr("底色");
+    else if (s.outlineWidth > 0) parts << tr("描邊");
+    else parts << tr("純文字");
+    if (s.bold) parts << tr("粗體");
+    if (s.italic) parts << tr("斜體");
+    if (s.shadowWidth > 0 && s.shadowOpacity > 0) parts << tr("陰影");
+    if (s.bilingualEnabled) parts << tr("雙語");
+    if (s.posY >= 0.0) parts << tr("自訂位置");
+    else if (s.position == 1) parts << tr("置頂");
+    else if (s.position == 2) parts << tr("置中");
+    else parts << tr("底部");
+    return parts.join(QStringLiteral(" · "));
+}
+
+// Same visual-signature comparison used for the preset highlight, so
+// presets and saved styles share one notion of "this style is selected".
+bool SubtitleStyleCard::sameVisualStyle(const SubtitleStyle &a, const SubtitleStyle &b) {
+    return a.fontSize == b.fontSize
+        && a.bold == b.bold
+        && a.italic == b.italic
+        && a.fontFamily == b.fontFamily
+        && a.textColor.rgb() == b.textColor.rgb()
+        && a.outlineWidth == b.outlineWidth
+        && a.showBg == b.showBg;
+}
+
+// Shared card factory for the preset gallery and "我的樣式". A card is one
+// clickable button containing: a dark-stage live thumbnail of the style,
+// the style name, and an auto-generated descriptor line. Layout heights are
+// fixed so the QSS min-height always wins over the global QPushButton rule.
+SubtitleStyleCard::StyleCardRefs SubtitleStyleCard::makeStyleCard(QWidget *parent,
+                                                                  const SubtitleStyle &style,
+                                                                  const QString &name,
+                                                                  const std::function<void()> &onActivated) {
+    auto *btn = new QPushButton(parent);
+    btn->setObjectName(QStringLiteral("styleCard"));
+    btn->setCheckable(true);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setToolTip(name);
+
+    auto *card = new QVBoxLayout(btn);
+    card->setContentsMargins(8, 8, 8, 8);
+    card->setSpacing(6);
+
+    auto *thumb = new StylePreviewWidget(btn);
+    SubtitleStyle th = style;
+    th.bilingualEnabled = style.bilingualEnabled; // thumbnails preview the real thing
+    thumb->setStyle(th);
+    thumb->setSampleText(tr("字幕 Aa"), QStringLiteral("Subtitle"));
+    thumb->setThumbnailMode(true);
+    thumb->setMinimumHeight(96);
+    thumb->setMaximumHeight(96);
+    thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    card->addWidget(thumb);
+
+    auto *nameLabel = new QLabel(name, btn);
+    nameLabel->setObjectName(QStringLiteral("styleCardName"));
+    nameLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    nameLabel->setWordWrap(false);
+    nameLabel->setMinimumHeight(20);
+    nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    nameLabel->setText(nameLabel->fontMetrics().elidedText(name, Qt::ElideRight, 220));
+    card->addWidget(nameLabel);
+
+    auto *tagLabel = new QLabel(styleDescriptor(style), btn);
+    tagLabel->setObjectName(QStringLiteral("styleCardTag"));
+    tagLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    tagLabel->setWordWrap(false);
+    tagLabel->setMinimumHeight(16);
+    tagLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    tagLabel->setText(tagLabel->fontMetrics().elidedText(tagLabel->text(), Qt::ElideRight, 220));
+    tagLabel->setToolTip(tagLabel->text());
+    card->addWidget(tagLabel);
+
+    btn->setMinimumHeight(172);
+    connect(btn, &QPushButton::clicked, this, [onActivated] { onActivated(); });
+    // Keep the thumbnail badge in sync with the button's checked state.
+    connect(btn, &QPushButton::toggled, this, [thumb](bool on) { thumb->setSelected(on); });
+    return { btn, thumb, nameLabel, tagLabel };
+}
+
 void SubtitleStyleCard::buildUI() {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -152,9 +239,10 @@ void SubtitleStyleCard::buildUI() {
     auto *canvas = new QFrame(this);
     canvas->setObjectName(QStringLiteral("previewCanvas"));
     auto *canvasLay = new QVBoxLayout(canvas);
-    canvasLay->setContentsMargins(8, 8, 8, 8);
+    canvasLay->setContentsMargins(0, 0, 0, 0);
+    canvasLay->setSpacing(0);
     m_preview = new StylePreviewWidget(canvas);
-    m_preview->setMinimumHeight(140);
+    m_preview->setMinimumHeight(150);
     m_preview->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     canvasLay->addWidget(m_preview);
     root->addWidget(canvas);
@@ -210,59 +298,20 @@ void SubtitleStyleCard::buildUI() {
     presetPageLay->setContentsMargins(0, 0, 0, 0);
     presetPageLay->setSpacing(8);
     m_presetGrid = new QGridLayout;
-    m_presetGrid->setSpacing(8);
+    m_presetGrid->setSpacing(10);
     const auto presets = builtinPresets();
     const QStringList names = { tr("經典白字黑邊"), tr("電影字幕"), tr("YouTube風格"),
                                 tr("黑底白字"), tr("清新簡約"), tr("醒目加粗") };
-    const QStringList descs = { tr("描邊 · 通用"), tr("描邊 · 暖白"), tr("背景框 · 平台感"),
-                                tr("背景框 · 高對比"), tr("幼邊 · 乾淨"), tr("粗體 · 吸睛") };
-    for (int i = 0; i < 6; ++i) {
-        auto *b = new QPushButton(presetPage);
-        b->setObjectName(QStringLiteral("presetCard"));
-        b->setCheckable(true);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setProperty("presetIdx", i);
-        auto *card = new QVBoxLayout(b);
-        card->setContentsMargins(10, 10, 10, 10);
-        card->setSpacing(6);
-        auto *thumb = new StylePreviewWidget(b);
-        // Gallery thumbnail: same colours/outline/bg/weight via thumbnail
-        // mode (pixel-sized, DPI-independent single line). Tall enough that
-        // the style always displays completely.
-        SubtitleStyle th = presets.value(i);
-        th.bilingualEnabled = false;
-        thumb->setStyle(th);
-        thumb->setSampleText(tr("字幕 Aa"), {});
-        thumb->setThumbnailMode(true);
-        thumb->setMinimumHeight(96);
-        thumb->setMaximumHeight(96);
-        thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        card->addWidget(thumb);
-        m_presetThumbs << thumb;
-        // Name above, tag below: full row width each with guaranteed heights
-        // so neither can ever collapse into clipped slivers.
-        auto *name = new QLabel(names.value(i), b);
-        name->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        name->setWordWrap(false);
-        name->setMinimumHeight(20);
-        card->addWidget(name);
-        m_presetNameLabels << name;
-        auto *tag = new QLabel(descs.value(i), b);
-        tag->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        tag->setWordWrap(false);
-        tag->setMinimumHeight(16);
-        tag->setObjectName(QStringLiteral("secondaryText"));
-        card->addWidget(tag);
-        m_presetTagLabels << tag;
-        // QPushButton never auto-expands to its child layout: with empty text
-        // it keeps the style-default short height, so the grid rows collapse
-        // and the thumbnail/labels overflow invisibly behind later rows.
-        // Pin an explicit minimum covering the real content stack
-        // (thumb 96 + name 20 + tag 16 + margins 20 + spacing 12).
-        b->setMinimumHeight(164);
-        connect(b, &QPushButton::clicked, this, [this, i] { applyPreset(i); });
-        m_presetBtns << b;
-        m_presetGrid->addWidget(b, i / 2, i % 2);
+    for (int i = 0; i < presets.size(); ++i) {
+        const int idx = i;
+        const auto card = makeStyleCard(presetPage, presets.at(i), names.value(i),
+                                        [this, idx] { applyPreset(idx); });
+        card.button->setProperty("presetIdx", i);
+        m_presetBtns << card.button;
+        m_presetThumbs << card.thumb;
+        m_presetNameLabels << card.nameLabel;
+        m_presetTagLabels << card.tagLabel;
+        m_presetGrid->addWidget(card.button, i / 2, i % 2);
     }
     presetPageLay->addLayout(m_presetGrid);
     // Page 1: my saved styles.
@@ -278,9 +327,34 @@ void SubtitleStyleCard::buildUI() {
     m_mineGridContainer = new QWidget(minePage);
     m_mineGridContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     m_mineGrid = new QGridLayout(m_mineGridContainer);
-    m_mineGrid->setSpacing(8);
+    m_mineGrid->setSpacing(10);
     m_mineGrid->setContentsMargins(0, 0, 0, 0);
     minePageLay->addWidget(m_mineGridContainer);
+    // Empty state: shown when nothing is saved yet — tells the user exactly
+    // how to fill the panel instead of leaving a void.
+    m_mineEmpty = new QWidget(minePage);
+    auto *emptyLay = new QVBoxLayout(m_mineEmpty);
+    emptyLay->setContentsMargins(24, 18, 24, 18);
+    emptyLay->setSpacing(6);
+    emptyLay->setAlignment(Qt::AlignHCenter);
+    auto *glyph = new QLabel(QStringLiteral("Aa"), m_mineEmpty);
+    glyph->setObjectName(QStringLiteral("emptyStateGlyph"));
+    glyph->setAlignment(Qt::AlignCenter);
+    glyph->setFixedSize(72, 72);
+    auto *emptyTitle = new QLabel(tr("尚未儲存任何樣式"), m_mineEmpty);
+    emptyTitle->setObjectName(QStringLiteral("emptyStateTitle"));
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    m_mineEmptyTitle = emptyTitle;
+    auto *emptyBody = new QLabel(tr("微調字幕樣式後，按「存為我的樣式」，即可在這裡一鍵套用。"), m_mineEmpty);
+    emptyBody->setObjectName(QStringLiteral("secondaryText"));
+    emptyBody->setAlignment(Qt::AlignCenter);
+    emptyBody->setWordWrap(true);
+    m_mineEmptyBody = emptyBody;
+    emptyLay->addWidget(glyph, 0, Qt::AlignHCenter);
+    emptyLay->addWidget(emptyTitle);
+    emptyLay->addWidget(emptyBody);
+    m_mineEmpty->hide();
+    minePageLay->addWidget(m_mineEmpty);
     m_libStack->addWidget(presetPage);
     m_libStack->addWidget(minePage);
     m_libStack->setCurrentIndex(0);
@@ -333,6 +407,7 @@ void SubtitleStyleCard::buildUI() {
     // QFontComboBox lists every installed family (no 60-item cap), renders
     // each entry in its own typeface, and supports keyboard letter-jump.
     m_fontCombo = new QFontComboBox(content);
+    m_fontCombo->setMaxVisibleItems(12);
     m_fontCombo->setEditable(false);
     connect(m_fontCombo, &QFontComboBox::currentFontChanged, this, [this](const QFont &f) {
         if (m_updating) return;
@@ -528,17 +603,30 @@ void SubtitleStyleCard::retranslateUi() {
     if (m_segPresetBtn) m_segPresetBtn->setText(tr("預設庫"));
     if (m_segMineBtn) m_segMineBtn->setText(tr("我的樣式"));
     if (m_mineHint) m_mineHint->setText(tr("微調後點「存為我的樣式」保存，匯出時都能快速選用"));
+    if (m_mineEmptyTitle) m_mineEmptyTitle->setText(tr("尚未儲存任何樣式"));
+    if (m_mineEmptyBody) m_mineEmptyBody->setText(tr("微調字幕樣式後，按「存為我的樣式」，即可在這裡一鍵套用。"));
 
     const QStringList names = { tr("經典白字黑邊"), tr("電影字幕"), tr("YouTube風格"),
                                 tr("黑底白字"), tr("清新簡約"), tr("醒目加粗") };
-    const QStringList descs = { tr("描邊 · 通用"), tr("描邊 · 暖白"), tr("背景框 · 平台感"),
-                                tr("背景框 · 高對比"), tr("幼邊 · 乾淨"), tr("粗體 · 吸睛") };
-    for (int i = 0; i < m_presetNameLabels.size() && i < names.size(); ++i)
+    const auto presets = builtinPresets();
+    for (int i = 0; i < m_presetNameLabels.size() && i < names.size(); ++i) {
         m_presetNameLabels[i]->setText(names.value(i));
-    for (int i = 0; i < m_presetTagLabels.size() && i < descs.size(); ++i)
-        m_presetTagLabels[i]->setText(descs.value(i));
+        m_presetNameLabels[i]->setToolTip(names.value(i));
+    }
+    for (int i = 0; i < m_presetTagLabels.size() && i < presets.size(); ++i) {
+        const QString d = styleDescriptor(presets.at(i));
+        m_presetTagLabels[i]->setText(d);
+        m_presetTagLabels[i]->setToolTip(d);
+    }
+    for (int i = 0; i < m_customTagLabels.size() && i < m_customStyles.size(); ++i) {
+        const QString d = styleDescriptor(m_customStyles.at(i));
+        m_customTagLabels[i]->setText(d);
+        m_customTagLabels[i]->setToolTip(d);
+    }
     for (auto *thumb : m_presetThumbs)
-        thumb->setSampleText(tr("字幕 Aa"), {});
+        thumb->setSampleText(tr("字幕 Aa"), QStringLiteral("Subtitle"));
+    for (auto *thumb : m_customThumbs)
+        thumb->setSampleText(tr("字幕 Aa"), QStringLiteral("Subtitle"));
 
     if (m_preview) m_preview->retranslateUi();
 
@@ -700,17 +788,24 @@ void SubtitleStyleCard::syncUi() {
         }
     }
     for (int i = 0; i < m_posBtns.size(); ++i) m_posBtns[i]->setChecked(i == best);
-    // Preset highlight: exact match on key fields
-    const auto presets = builtinPresets();
-    for (int i = 0; i < m_presetBtns.size() && i < presets.size(); ++i) {
-        const SubtitleStyle &p = presets.at(i);
-        const bool match = (p.fontSize == m_style.fontSize && p.bold == m_style.bold
-            && p.textColor.rgb() == m_style.textColor.rgb()
-            && p.outlineWidth == m_style.outlineWidth && p.showBg == m_style.showBg);
-        m_presetBtns[i]->setChecked(match);
-    }
+    // Preset/custom card highlighting: one selected card at most, driven by
+    // the same visual-match predicate for both galleries.
+    refreshCardSelection();
     if (m_preview) m_preview->setStyle(m_style);
     m_updating = false;
+}
+
+void SubtitleStyleCard::refreshCardSelection() {
+    const auto presets = builtinPresets();
+    for (int i = 0; i < m_presetBtns.size() && i < presets.size(); ++i) {
+        const bool match = sameVisualStyle(presets.at(i), m_style);
+        m_presetBtns[i]->setChecked(match);   // toggled() syncs the thumb badge
+    }
+    const int n = qMin(m_customBtns.size(), m_customStyles.size());
+    for (int i = 0; i < n; ++i) {
+        const bool match = sameVisualStyle(m_customStyles[i], m_style);
+        m_customBtns[i]->setChecked(match);
+    }
 }
 
 void SubtitleStyleCard::pickTextColor() {
@@ -809,6 +904,7 @@ void SubtitleStyleCard::refreshCustomList() {
     m_customThumbs.clear();
     m_customNameLabels.clear();
     m_customTagLabels.clear();
+    m_customStyles.clear();
 
     QSettings *s = settings();
     QVector<QPair<QString, SubtitleStyle>> styles;
@@ -823,49 +919,23 @@ void SubtitleStyleCard::refreshCustomList() {
     }
     s->endArray();
 
-    const QString tag = tr("我的樣式");
     for (int i = 0; i < styles.size(); ++i) {
         const QString &name = styles[i].first;
         const SubtitleStyle &st = styles[i].second;
-        auto *b = new QPushButton(m_mineGridContainer);
-        b->setObjectName(QStringLiteral("presetCard"));
-        b->setCursor(Qt::PointingHandCursor);
-        b->setProperty("styleName", name);
-        auto *card = new QVBoxLayout(b);
-        card->setContentsMargins(10, 10, 10, 10);
-        card->setSpacing(6);
-        auto *thumb = new StylePreviewWidget(b);
-        // Gallery thumbnail: render the saved style without bilingual line.
-        SubtitleStyle th = st;
-        th.bilingualEnabled = false;
-        thumb->setStyle(th);
-        thumb->setSampleText(tr("字幕 Aa"), {});
-        thumb->setThumbnailMode(true);
-        thumb->setMinimumHeight(96);
-        thumb->setMaximumHeight(96);
-        thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        card->addWidget(thumb);
-        m_customThumbs << thumb;
-        auto *nameLabel = new QLabel(name, b);
-        nameLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        nameLabel->setWordWrap(false);
-        nameLabel->setMinimumHeight(20);
-        card->addWidget(nameLabel);
-        m_customNameLabels << nameLabel;
-        auto *tagLabel = new QLabel(tag, b);
-        tagLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        tagLabel->setWordWrap(false);
-        tagLabel->setMinimumHeight(16);
-        tagLabel->setObjectName(QStringLiteral("secondaryText"));
-        card->addWidget(tagLabel);
-        m_customTagLabels << tagLabel;
-        // QPushButton with empty text collapses without an explicit minimum
-        // height covering the thumbnail + labels + margins + spacing.
-        b->setMinimumHeight(164);
-        connect(b, &QPushButton::clicked, this, [this, name] { applyCustomStyle(name); });
-        m_customBtns << b;
-        m_mineGrid->addWidget(b, i / 2, i % 2);
+        const auto card = makeStyleCard(m_mineGridContainer, st, name,
+                                        [this, name] { applyCustomStyle(name); });
+        card.button->setProperty("styleName", name);
+        m_customBtns << card.button;
+        m_customThumbs << card.thumb;
+        m_customNameLabels << card.nameLabel;
+        m_customTagLabels << card.tagLabel;
+        m_customStyles << st;
+        m_mineGrid->addWidget(card.button, i / 2, i % 2);
     }
+    const bool hasStyles = !m_customBtns.isEmpty();
+    if (m_mineGridContainer) m_mineGridContainer->setVisible(hasStyles);
+    if (m_mineEmpty) m_mineEmpty->setVisible(!hasStyles);
+    syncUi(); // re-highlights the matching card, if any
     updateLibraryHeight();
 }
 
@@ -894,18 +964,24 @@ void SubtitleStyleCard::updateLibraryHeight() {
     if (!current) return;
 
     int desiredHeight = 0;
+    const int kCardH = 172;
     if (current == m_minePage) {
         const int count = m_customBtns.size();
-        const int rows = (count + 1) / 2;
-        const int gridSpacing = m_mineGrid ? m_mineGrid->spacing() : 8;
-        const int gridHeight = rows * 164 + qMax(0, rows - 1) * gridSpacing;
-        const int hintHeight = m_mineHint ? m_mineHint->sizeHint().height() : 0;
         const int layoutSpacing = current->layout() ? current->layout()->spacing() : 6;
-        desiredHeight = hintHeight + layoutSpacing + gridHeight;
+        const int hintHeight = m_mineHint ? m_mineHint->sizeHint().height() : 0;
+        if (count == 0) {
+            const int emptyH = m_mineEmpty ? qMax(m_mineEmpty->sizeHint().height(), 150) : 150;
+            desiredHeight = hintHeight + layoutSpacing + emptyH;
+        } else {
+            const int rows = (count + 1) / 2;
+            const int gridSpacing = m_mineGrid ? m_mineGrid->spacing() : 10;
+            const int gridHeight = rows * kCardH + qMax(0, rows - 1) * gridSpacing;
+            desiredHeight = hintHeight + layoutSpacing + gridHeight;
+        }
     } else {
-        const int rows = 3;
-        const int gridSpacing = m_presetGrid ? m_presetGrid->spacing() : 8;
-        desiredHeight = rows * 164 + qMax(0, rows - 1) * gridSpacing;
+        const int rows = (m_presetBtns.size() + 1) / 2;
+        const int gridSpacing = m_presetGrid ? m_presetGrid->spacing() : 10;
+        desiredHeight = rows * kCardH + qMax(0, rows - 1) * gridSpacing;
     }
 
     m_libStack->setMaximumHeight(desiredHeight);

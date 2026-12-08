@@ -1,0 +1,64 @@
+Yumu Studio - Third-Party Software Notices and Licenses
+=========================================================
+
+Yumu Studio itself is licensed under the GNU General Public License v3.0
+(see LICENSE.txt). It incorporates or distributes the following third-party
+components:
+
+--------------------------------------------------------------------------------
+1. transcribe.cpp
+--------------------------------------------------------------------------------
+URL: https://github.com/handy-computer/transcribe.cpp
+License: MIT License
+
+Copyright (c) 2026 The transcribe.cpp authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+2. FFmpeg
+--------------------------------------------------------------------------------
+URL: https://ffmpeg.org/
+License: GNU Lesser General Public License (LGPL) v2.1 or later
+         (or GPL depending on the distributed binary configuration)
+
+Yumu Studio invokes FFmpeg externally as a separate executable (bin/ffmpeg.exe).
+Source code and official binaries are available from https://ffmpeg.org/.
+
+--------------------------------------------------------------------------------
+3. Qt 6
+--------------------------------------------------------------------------------
+URL: https://www.qt.io/
+License: GNU Lesser General Public License (LGPL) v3 / Commercial
+
+Yumu Studio dynamically links against Qt 6 libraries (Core, Gui, Widgets,
+Multimedia, MultimediaWidgets, Network, Sql, and the SQLite driver plugin).
+Qt source code and licensing details are available at https://www.qt.io/.
+
+--------------------------------------------------------------------------------
+4. Khronos Vulkan Loader (vulkan-1.dll, when bundled)
+--------------------------------------------------------------------------------
+URL: https://github.com/KhronosGroup/Vulkan-Loader
+License: Apache License 2.0
+
+--------------------------------------------------------------------------------
+5. Microsoft Visual C++ Runtime (when bundled in portable/installer builds)
+--------------------------------------------------------------------------------
+Redistributed in accordance with the Microsoft Visual Studio Redistributable
+license terms.

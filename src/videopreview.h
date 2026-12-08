@@ -14,27 +14,28 @@
 #include <QThread>
 #include <QTimer>
 #include <QEnterEvent>
+#include <QElapsedTimer>
 #include "subtitlemodel.h"
+#include "scrubcoalescer.h"
 
-// VideoPreview — rewritten player widget.
+class ScrubberBar;
+
+// VideoPreview — unified QRhi/QVideoWidget player widget.
 //
 // Design notes:
 //  * Preview always plays at the source resolution and frame rate.
-//    Software decode path: the QVideoSink frame is copied once, then toImage()
-//    runs on a worker thread. Only the latest frame is kept; stale results are
-//    discarded. No per-frame format conversion — drawImage handles the
-//    decoded formats directly.
+//  * Both CPU and GPU decode modes render through QVideoWidget (QRhi/D3D11
+//    YUV->RGB shaders) paired with a top-level translucent overlay window so DWM
+//    composites subtitles cleanly above the video surface without any CPU
+//    toImage() frame readback.
 //  * The subtitle/safe-frame overlay is rasterised ONCE into a cached QImage
 //    and only rebuilt when its content inputs change (subtitle text, style,
-//    selection, drag state, preset, video rect). Per-frame paint is two
-//    blits. Previously the overlay (QPainterPath text strokes etc.) was
-//    rebuilt on every paint.
+//    selection, drag state, preset, video rect).
 //  * Subtitle lookup is O(log n) (binary search, with an O(n) sortedness
 //    check once per entriesChanged) instead of a linear scan per paint /
 //    position change.
-//  * Hardware-decode path keeps the zero-copy QVideoWidget + top-level
-//    translucent overlay (only mechanism that composites above the native
-//    D3D surface on Windows).
+//  * Scrubbing uses ScrubCoalescer to pace decoder seeks to incoming decoded
+//    frames while keeping UI feedback (bar, timecode, subtitle, waveform) 1:1.
 class VideoPreview : public QWidget {
     Q_OBJECT
 public:
@@ -71,6 +72,10 @@ public:
 
 public slots:
     void seekTo(qint64 posMs);
+    void togglePlayPause();
+    void beginScrub();
+    void scrubTo(qint64 posMs);
+    void endScrub(qint64 posMs);
 
 signals:
     void positionChanged(qint64 posMs);
@@ -96,23 +101,30 @@ protected:
 
 private slots:
     void onPlayPause();
-    void onSliderMoved(int value);
-    void onSliderPressed();
-    void onSliderReleased();
+    void onScrubMoved(qreal norm);
+    void onScrubCommitted(qreal norm);
+    void onScrubHover(qreal norm, bool on);
     void onPositionChanged(qint64 pos);
     void onDurationChanged(qint64 dur);
     void onPlayerStateChanged(QMediaPlayer::PlaybackState state);
-    void updateHoverTime(const QPoint &pos);
     void onPlayerErrorOccurred(QMediaPlayer::Error error, const QString &errorString);
     void onPlayerMediaStatusChanged(QMediaPlayer::MediaStatus status);
     void onVolumeSliderChanged(int value);
     void onMuteToggled();
-    void onFrameConverted(const QImage &image, quint64 serial);
 
 private:
-    // ── frame pipeline ────────────────────────────────────────────────────
+    // ── frame pipeline & scrub pacing ─────────────────────────────────────
     void onSinkFrame(const QVideoFrame &frame);
-    void startFrameConversion(const QVideoFrame &frame);
+    void dispatchSeek(qint64 posMs);
+    void armSeekTimer();
+    void onSeekTimerTimeout();
+    void updateTimeLabel(qint64 posMs, qint64 durMs);
+    void installVideoSurfaceFilters();
+    bool isVideoSurfaceObject(const QObject *obj) const;
+    void handleVideoMousePress(QMouseEvent *e, const QPointF &localPos);
+    void handleVideoMouseMove(QMouseEvent *e, const QPointF &localPos);
+    void handleVideoMouseRelease(QMouseEvent *e, const QPointF &localPos);
+    void handleVideoDoubleClick(QMouseEvent *e, const QPointF &localPos);
 
     // ── subtitle lookup ───────────────────────────────────────────────────
     int  subtitleIndexAt(qint64 posMs) const;   // -1 when none; binary search
@@ -128,9 +140,10 @@ private:
     void applyHardwareMode();
     void applyHardwareDecodePreference();
     void reloadCurrentMedia(bool preservePosition);
-    void recreatePlayer();
+    void recreatePlayer(bool preservePosition = true);
     void updateMuteButtonIcon();
     void updateVolumeGeometry();
+    void updateHoverPopupGeometry(qreal norm);
     void showVolumeSlider();
     void scheduleVolumeHide();
     static QString hardwareEnvValue(bool enabled);
@@ -139,8 +152,13 @@ private:
 
     bool applySnap(qreal &nx, qreal &ny);
     QRectF safeFrameSafeRect(const QRectF &area) const;
-    void sliderSeekTo(qreal xInSlider);
+    void seekToNorm(qreal norm, bool commit);
     void handleMediaMeta();
+
+    // ── scrubber cues & playback flash ────────────────────────────────────
+    void refreshCueTicks();
+    void startPlaybackFlash(bool nowPlaying);
+    void paintPlaybackFlash(QPainter &p, const QRectF &videoRect) const;
 
     // ── overlay cache ─────────────────────────────────────────────────────
     struct BlockLayout {
@@ -174,22 +192,28 @@ private:
 
     QMediaPlayer  *m_player  = nullptr;
     QAudioOutput  *m_audio   = nullptr;
-    QVideoSink    *m_sink    = nullptr;
     QVideoWidget  *m_videoWidget = nullptr;
-    QWidget       *m_topLevelOverlay = nullptr; // HW zero-copy subtitle overlay (top-level window)
-    // (previously a child PreviewOverlay existed for SW mode; SW subtitles are
-    //  painted directly from paintEvent now, so it is gone.)
-    QImage         m_frameImage;                // converted frame ready to paint
-    quint64        m_frameSerial = 0;           // incremented per sink callback
-    quint64        m_shownSerial = 0;           // serial of m_frameImage
-    bool           m_convertBusy = false;       // one conversion in flight max
-    QVideoFrame    m_pendingFrame;              // newest frame awaiting conversion
-    bool           m_hasPendingFrame = false;
+    QWidget       *m_topLevelOverlay = nullptr; // top-level subtitle overlay above QVideoWidget
+    ScrubCoalescer m_scrubCoalescer;
+    QTimer        *m_seekTimer = nullptr;
+    QElapsedTimer  m_scrubClock;
+    bool           m_wasPlayingBeforeScrub = false;
+    bool           m_suppressPlaybackFlash = false;
+    bool           m_hasReceivedFrame = false;
+    QString        m_lastErrorText;
+    qint64         m_lastTimeLabelSec = -1;
+    qint64         m_lastTimeLabelDurSec = -1;
+    QSize          m_hoverPopupCachedSize;
+    int            m_hoverPopupTextLen = -1;
 
-    QSlider       *m_slider  = nullptr;
+    ScrubberBar   *m_bar = nullptr;          // custom-painted scrubber (see videopreview.cpp)
     QPushButton   *m_playBtn = nullptr;
     QLabel        *m_timeLabel = nullptr;
-    QLabel        *m_hoverLabel = nullptr;
+    // Floating timecode pill as a TOP-LEVEL window (same trick as
+    // m_volumePopup / m_topLevelOverlay) so DWM composites it above
+    // QVideoWidget's native D3D surface in GPU decode mode.
+    QWidget       *m_hoverPopup = nullptr;
+    QLabel        *m_hoverLabel = nullptr; // owned by m_hoverPopup
     QPushButton   *m_muteBtn = nullptr;
     // Floating volume strip as a TOP-LEVEL window (same trick as the HW
     // subtitle overlay): a child widget can never composite above the
@@ -197,6 +221,7 @@ private:
     // are futile in hardware-decode mode.
     QWidget       *m_volumePopup = nullptr;
     QSlider       *m_volumeSlider = nullptr; // owned by m_volumePopup
+    QLabel        *m_volumeReadout = nullptr;// percent text, owned by m_volumePopup
     QTimer        *m_volumeHideTimer = nullptr;
     bool           m_volumeHovering = false;
     float          m_volume = 1.0f;
@@ -204,8 +229,23 @@ private:
     bool           m_seeking  = false;
     bool           m_hovering  = false;
     qint64         m_hoverPosMs = 0;
+    qreal          m_hoverNorm = 0.0;
     QSize          m_videoResolution;
     int            m_safePreset = 0;
+
+    // Scrubber wayfinding: one normalized tick per subtitle start.
+    QVector<qreal> m_cueTicks;
+
+    // Brief centre-of-video glyph confirming the tap-to-toggle gesture.
+    enum class PlaybackFlash { None, Play, Pause };
+    PlaybackFlash  m_flash = PlaybackFlash::None;
+    qint64         m_flashStartMs = 0;
+    QTimer        *m_flashTimer = nullptr;
+
+    // Tap-to-toggle play on the video area: commit on release-without-drag.
+    bool           m_videoTapPending = false;
+    QPointF        m_videoTapStart;
+    qint64         m_lastVideoToggleMs = 0;
 
     SubtitleModel *m_model = nullptr;
     SubtitleStyle  m_subtitleStyle;
@@ -245,6 +285,4 @@ private:
     bool           m_snapY = false;
     qreal          m_snapGuideX = 0.0;
     qreal          m_snapGuideY = 0.0;
-
-    bool           m_sliderScrubbing = false;
 };

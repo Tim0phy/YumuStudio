@@ -10,14 +10,13 @@ enum class Direction {
     FadeOnly
 };
 
-// Animated transition. Returns true if animation started, false if fell back
-// to instant switch (e.g. pixmap capture failed, same index, or stack hidden).
-bool animate(QStackedWidget *stack, int newIndex, int duration = 160,
+// Animated cross-dissolve to `newIndex` driven by a critically damped spring.
+// Returns true if a transition was started, false if it fell back to an
+// instant switch (reduced motion, hidden stack, same index).
+bool animate(QStackedWidget *stack, int newIndex, int duration = 0,
              Direction dir = Direction::FromRight);
 
-// Instant switch + quick fade-in of the new page (single pixmap grab).
-// Preferred for heavy pages (e.g. Settings): first paint is immediate, the
-// 140ms fade only masks the pop. Falls back to instant on failure.
-bool fadeIn(QStackedWidget *stack, int newIndex, int duration = 140);
+// Same transition; kept for call-site clarity for content swaps.
+bool fadeIn(QStackedWidget *stack, int newIndex, int duration = 0);
 
 } // namespace StackAnimator

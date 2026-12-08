@@ -3,7 +3,9 @@
 
 #include "appconfig.h"
 #include "appupdatechecker.h"
+#include "appupdateinstaller.h"
 #include "backendcatalog.h"
+#include "updatedialog.h"
 #include "exportdialog.h"
 #include "glossary.h"
 #include "glossarycard.h"
@@ -22,10 +24,15 @@
 #include "subtitletools.h"
 #include "timefmt.h"
 #include "translationpreviewdialog.h"
+#include "typography.h"
+#include "uiicon.h"
+#include "uitheme.h"
 #include "videopreview.h"
 #include "waveformwidget.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -38,17 +45,22 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStyle>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -86,10 +98,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_translator = new TranslationEngine(this);
     m_corrector = new SubtitleCorrectionEngine(this);
     m_appUpdate = new AppUpdateChecker(this);
+    m_appUpdater = new AppUpdateInstaller(this);
     m_exporter = new FFmpegExporter(this);
 
     buildUI();
     connectSignals();
+    if (qApp) qApp->installEventFilter(this);
     refreshLanguageChoices();
     refreshTranscriptionAvailability();
 
@@ -106,7 +120,32 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     QTimer::singleShot(600, this, &MainWindow::ensureRuntimeBackend);
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    if (qApp) qApp->removeEventFilter(this);
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress && isActiveWindow()
+        && m_videoPreview && m_videoPreview->isVisible()) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Space && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()) {
+            QWidget *fw = QApplication::focusWidget();
+            const bool typing = fw && (qobject_cast<QLineEdit *>(fw)
+                                       || qobject_cast<QTextEdit *>(fw)
+                                       || qobject_cast<QPlainTextEdit *>(fw)
+                                       || qobject_cast<QAbstractSpinBox *>(fw)
+                                       || qobject_cast<QComboBox *>(fw)
+                                       || qobject_cast<QAbstractButton *>(fw));
+            if (!typing) {
+                m_videoPreview->togglePlayPause();
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(obj, event);
+}
 
 QWidget *MainWindow::buildSidebar()
 {
@@ -119,26 +158,31 @@ QWidget *MainWindow::buildSidebar()
 
     auto *brand = new QLabel(QStringLiteral("Yumu"), sidebar);
     brand->setObjectName("brandTitle");
+    Typography::setTracking(brand, -0.5);
     auto *edition = new QLabel(tr("Subtitle Studio"), sidebar);
     edition->setObjectName("brandSubtitle");
+    Typography::setTracking(edition, 0.6);
     m_sidebarEdition = edition;
     layout->addWidget(brand);
     layout->addWidget(edition);
     layout->addSpacing(26);
 
-    auto makeNav = [&](const QString &text) {
+    const int iconSize = 18;
+    auto makeNav = [&](const QString &text, UiIcon::Glyph glyph) {
         auto *button = new QPushButton(text, sidebar);
         button->setObjectName("navButton");
         button->setCheckable(true);
         button->setAutoExclusive(true);
         button->setCursor(Qt::PointingHandCursor);
-        button->setMinimumHeight(40);
+        button->setMinimumHeight(38);
+        button->setIconSize(QSize(iconSize, iconSize));
+        button->setIcon(UiIcon::glyph(glyph, UiTheme::textSecond()));
         layout->addWidget(button);
         return button;
     };
-    m_navWorkspaceButton = makeNav(tr("Workspace"));
-    m_navModelsButton = makeNav(tr("Models"));
-    m_navSettingsButton = makeNav(tr("Settings"));
+    m_navWorkspaceButton = makeNav(tr("Workspace"), UiIcon::Glyph::House);
+    m_navModelsButton = makeNav(tr("Models"), UiIcon::Glyph::Cpu);
+    m_navSettingsButton = makeNav(tr("Settings"), UiIcon::Glyph::Gear);
     m_navWorkspaceButton->setAccessibleName(tr("Workspace"));
     m_navModelsButton->setAccessibleName(tr("Models"));
     m_navSettingsButton->setAccessibleName(tr("Settings"));
@@ -148,6 +192,13 @@ QWidget *MainWindow::buildSidebar()
     m_navWorkspaceButton->setChecked(true);
 
     layout->addStretch();
+    m_updatePillBtn = new QPushButton(sidebar);
+    m_updatePillBtn->setObjectName(QStringLiteral("updatePillButton"));
+    m_updatePillBtn->setCursor(Qt::PointingHandCursor);
+    m_updatePillBtn->hide();
+    connect(m_updatePillBtn, &QPushButton::clicked, this, &MainWindow::showUpdateDialog);
+    layout->addWidget(m_updatePillBtn);
+
     auto *hint = secondaryLabel(tr("Local transcription.\nYour media stays on this computer."), sidebar);
     hint->setWordWrap(true);
     m_sidebarHint = hint;
@@ -171,6 +222,7 @@ QWidget *MainWindow::buildTopBar()
     titles->setSpacing(1);
     m_titleLabel = new QLabel(tr("Workspace"), bar);
     m_titleLabel->setObjectName("pageTitleSmall");
+    Typography::setTracking(m_titleLabel, -0.2);
     m_fileNameLabel = secondaryLabel(tr("Open a video to begin"), bar);
     titles->addWidget(m_titleLabel);
     titles->addWidget(m_fileNameLabel);
@@ -183,7 +235,9 @@ QWidget *MainWindow::buildTopBar()
     pillLayout->setContentsMargins(12, 6, 12, 6);
     auto *dot = new QFrame(pill);
     dot->setObjectName("statusDot");
-    dot->setFixedSize(7, 7);
+    dot->setFixedSize(8, 8);
+    dot->setProperty("state", "ready");
+    m_statusDot = dot;
     m_readyText = new QLabel(tr("Ready"), pill);
     pillLayout->addWidget(dot);
     pillLayout->addWidget(m_readyText);
@@ -204,21 +258,23 @@ QWidget *MainWindow::buildWorkspace()
     auto *commandLayout = new QHBoxLayout(commands);
     commandLayout->setContentsMargins(8, 7, 8, 7);
     commandLayout->setSpacing(6);
-    auto makeCommand = [&](const QString &text, const QString &objectName) {
+    auto makeCommand = [&](const QString &text, const QString &objectName, UiIcon::Glyph glyph, const QColor &iconColor) {
         auto *button = new QPushButton(text, commands);
         button->setObjectName(objectName);
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(34);
+        button->setIconSize(QSize(16, 16));
+        button->setIcon(UiIcon::glyph(glyph, iconColor));
         commandLayout->addWidget(button);
         return button;
     };
-    m_fileOpenBtn = makeCommand(tr("Open"), "secondaryButton");
-    m_fileTranscribeBtn = makeCommand(tr("Transcribe"), "primaryButton");
-    m_stopTranscribeButton = makeCommand(tr("Stop"), "dangerButton");
+    m_fileOpenBtn = makeCommand(tr("Open"), "secondaryButton", UiIcon::Glyph::Folder, UiTheme::text());
+    m_fileTranscribeBtn = makeCommand(tr("Transcribe"), "primaryButton", UiIcon::Glyph::Waveform, QColor(Qt::white));
+    m_stopTranscribeButton = makeCommand(tr("Stop"), "dangerButton", UiIcon::Glyph::Stop, QColor(Qt::white));
     m_stopTranscribeButton->hide();
     commandLayout->addStretch();
-    m_fileTranslateBtn = makeCommand(tr("Translate"), "quietButton");
-    m_fileExportBtn = makeCommand(tr("Export"), "quietButton");
+    m_fileTranslateBtn = makeCommand(tr("Translate"), "quietButton", UiIcon::Glyph::Globe, UiTheme::textSecond());
+    m_fileExportBtn = makeCommand(tr("Export"), "quietButton", UiIcon::Glyph::TrayUp, UiTheme::textSecond());
     m_moreToolsBtn = new QToolButton(commands);
     m_moreToolsBtn->setObjectName("quietToolButton");
     m_moreToolsBtn->setText(tr("More…"));
@@ -280,7 +336,7 @@ QWidget *MainWindow::buildWorkspace()
     m_languageLabel = new QLabel(tr("Language"), previewCard);
     perf->addWidget(m_languageLabel);
     m_languageCombo = new QComboBox(previewCard);
-    m_languageCombo->setMinimumWidth(145);
+    m_languageCombo->setMinimumWidth(230);
     m_languageCombo->setMaxVisibleItems(12);
     perf->addWidget(m_languageCombo);
     previewLayout->addLayout(perf);
@@ -298,9 +354,14 @@ QWidget *MainWindow::buildWorkspace()
     emptyLayout->setContentsMargins(36, 28, 36, 28);
     emptyLayout->setSpacing(10);
     emptyLayout->addStretch();
+    m_emptyIcon = new QLabel(m_workspaceEmpty);
+    m_emptyIcon->setAlignment(Qt::AlignCenter);
+    m_emptyIcon->setPixmap(UiIcon::glyph(UiIcon::Glyph::Waveform, UiTheme::accent()).pixmap(52, 52));
+    emptyLayout->addWidget(m_emptyIcon, 0, Qt::AlignHCenter);
     auto *emptyTitle = new QLabel(tr("Bring in a video"), m_workspaceEmpty);
     emptyTitle->setObjectName("emptyTitle");
     emptyTitle->setAlignment(Qt::AlignCenter);
+    Typography::setTracking(emptyTitle, -0.3);
     emptyLayout->addWidget(emptyTitle);
     auto *emptySubtitle = new QLabel(
         tr("Drop a video anywhere in this window, or choose a file to begin."),
@@ -443,6 +504,10 @@ void MainWindow::buildUI()
     mainLayout->addWidget(m_pages, 1);
     shellLayout->addWidget(main, 1);
     setCentralWidget(shell);
+    connect(m_navWorkspaceButton, &QPushButton::toggled, this, [this] { refreshChromeIcons(); });
+    connect(m_navModelsButton, &QPushButton::toggled, this, [this] { refreshChromeIcons(); });
+    connect(m_navSettingsButton, &QPushButton::toggled, this, [this] { refreshChromeIcons(); });
+    refreshChromeIcons();
     updateNavActive();
 }
 
@@ -454,14 +519,28 @@ void MainWindow::createSettingsPage()
     connect(page, &SettingsDialog::appearanceChanged, this, [this] {
         if (m_videoPreview) m_videoPreview->onThemeChanged();
         if (m_waveform) m_waveform->onThemeChanged();
+        refreshChromeIcons();
+    });
+    connect(page, &QDialog::accepted, this, [this] {
+        updateStatusBar(tr("Settings saved"));
+    });
+    connect(page, &QDialog::rejected, this, [this] {
+        updateStatusBar(tr("Changes discarded"));
     });
     connect(page, &SettingsDialog::languageChanged, this, [this] {
         retranslateUi();
         if (m_settingsPage) {
+            const bool wasOnSettings = (m_pages->currentWidget() == m_settingsPage);
+            const int subPage = m_settingsPage->currentPage();
             m_pages->removeWidget(m_settingsPage);
             m_settingsPage->deleteLater();
             m_settingsPage = nullptr;
             createSettingsPage();
+            m_settingsPage->showPage(subPage);
+            if (wasOnSettings) {
+                m_pages->setCurrentWidget(m_settingsPage);
+                updateNavActive();
+            }
         }
     });
     connect(page, &SettingsDialog::previewConfigChanged, this, [this] {
@@ -474,6 +553,8 @@ void MainWindow::createSettingsPage()
             m_videoPreview->setHardwarePreview(cfg.hardwarePreview);
         }
     });
+    connect(page, &SettingsDialog::checkForUpdatesRequested,
+            this, &MainWindow::checkForUpdatesManually);
     m_settingsPage = page;
     m_pages->addWidget(page);
 }
@@ -509,6 +590,19 @@ void MainWindow::connectSignals()
             this, &MainWindow::startSubtitleCorrection);
     connect(m_appUpdate, &AppUpdateChecker::checkFinished,
             this, &MainWindow::onAppUpdateCheckFinished);
+    connect(m_appUpdater, &AppUpdateInstaller::progressChanged, this, [this](int pct, const QString &status) {
+        if (m_updateDialog) m_updateDialog->setProgress(pct, status);
+    });
+    connect(m_appUpdater, &AppUpdateInstaller::finished, this, [this](bool ok, bool readyToRestart, const QString &error) {
+        if (m_updateDialog) {
+            if (!ok) m_updateDialog->showError(error);
+            else if (readyToRestart) m_updateDialog->accept();
+        } else if (!ok && !error.isEmpty()) {
+            updateStatusBar(error.left(80));
+        }
+        updateWorkspaceActions();
+        if (ok && readyToRestart) qApp->quit();
+    });
     connect(m_exporter, &FFmpegExporter::progressChanged,
             this, [this](int pct, const QString &message) { setProgress(pct, message); });
     connect(m_exporter, &FFmpegExporter::finished,
@@ -525,6 +619,9 @@ void MainWindow::connectSignals()
         if (!m_currentVideoPath.isEmpty()) m_waveform->setMediaFile(m_currentVideoPath);
     });
     connect(m_waveform, &WaveformWidget::seekRequested, m_videoPreview, &VideoPreview::seekTo);
+    connect(m_waveform, &WaveformWidget::scrubStarted, m_videoPreview, &VideoPreview::beginScrub);
+    connect(m_waveform, &WaveformWidget::scrubMoved, m_videoPreview, &VideoPreview::scrubTo);
+    connect(m_waveform, &WaveformWidget::scrubEnded, m_videoPreview, &VideoPreview::endScrub);
     connect(m_editor, &SubtitleEditor::jumpRequested, m_videoPreview, &VideoPreview::seekTo);
     connect(m_editor, &SubtitleEditor::selectionChanged, m_videoPreview, &VideoPreview::setSelectedRow);
     connect(m_waveform, &WaveformWidget::selectionChanged, m_videoPreview, &VideoPreview::setSelectedRow);
@@ -635,6 +732,23 @@ void MainWindow::refreshLanguageChoices()
     m_languageCombo->setCurrentIndex(index);
 }
 
+void MainWindow::refreshChromeIcons()
+{
+    const QColor normal = UiTheme::textSecond();
+    const auto nav = [this](QPushButton *button, UiIcon::Glyph glyph, bool checked) {
+        if (button) button->setIcon(UiIcon::glyph(glyph, checked ? UiTheme::navActiveText() : UiTheme::textSecond()));
+    };
+    nav(m_navWorkspaceButton, UiIcon::Glyph::House, m_navWorkspaceButton && m_navWorkspaceButton->isChecked());
+    nav(m_navModelsButton, UiIcon::Glyph::Cpu, m_navModelsButton && m_navModelsButton->isChecked());
+    nav(m_navSettingsButton, UiIcon::Glyph::Gear, m_navSettingsButton && m_navSettingsButton->isChecked());
+    if (m_fileOpenBtn) m_fileOpenBtn->setIcon(UiIcon::glyph(UiIcon::Glyph::Folder, UiTheme::text()));
+    if (m_fileTranscribeBtn) m_fileTranscribeBtn->setIcon(UiIcon::glyph(UiIcon::Glyph::Waveform, QColor(Qt::white)));
+    if (m_stopTranscribeButton) m_stopTranscribeButton->setIcon(UiIcon::glyph(UiIcon::Glyph::Stop, QColor(Qt::white)));
+    if (m_fileTranslateBtn) m_fileTranslateBtn->setIcon(UiIcon::glyph(UiIcon::Glyph::Globe, normal));
+    if (m_fileExportBtn) m_fileExportBtn->setIcon(UiIcon::glyph(UiIcon::Glyph::TrayUp, normal));
+    if (m_emptyIcon) m_emptyIcon->setPixmap(UiIcon::glyph(UiIcon::Glyph::Waveform, UiTheme::accent()).pixmap(52, 52));
+}
+
 void MainWindow::updateNavActive()
 {
     if (!m_pages) return;
@@ -668,6 +782,13 @@ void MainWindow::retranslateUi()
     if (m_navSettingsButton) m_navSettingsButton->setText(tr("Settings"));
     if (m_sidebarEdition) m_sidebarEdition->setText(tr("Subtitle Studio"));
     if (m_sidebarHint) m_sidebarHint->setText(tr("Local transcription.\nYour media stays on this computer."));
+    if (m_updatePillBtn && m_updatePillBtn->isVisible()) {
+        const QString shownLatest = m_availableRelease.tagName.isEmpty()
+            ? m_availableRelease.version
+            : m_availableRelease.tagName;
+        m_updatePillBtn->setText(tr("Update %1").arg(shownLatest));
+        m_updatePillBtn->setToolTip(tr("Click to review and install %1").arg(shownLatest));
+    }
     if (m_fileOpenBtn) m_fileOpenBtn->setText(tr("Open"));
     if (m_fileTranscribeBtn) m_fileTranscribeBtn->setText(tr("Transcribe"));
     if (m_fileTranslateBtn) m_fileTranslateBtn->setText(tr("Translate"));
@@ -1023,40 +1144,92 @@ void MainWindow::onCorrectionFinished(bool ok, const QString &error)
     }
 }
 
-void MainWindow::onAppUpdateCheckFinished(bool ok, bool updateAvailable,
-                                          const QString &latestVersion,
-                                          const QString &releaseUrl,
+void MainWindow::checkForUpdatesManually()
+{
+    if (!m_appUpdate || m_appUpdate->isChecking()) return;
+    if (m_settingsPage)
+        m_settingsPage->setUpdateCheckStatus(tr("Checking for updates…"), true);
+    const auto &cfg = AppConfig::instance().update;
+    m_appUpdate->check(cfg.repoOwner, cfg.repoName, true);
+}
+
+void MainWindow::showUpdateDialog()
+{
+    if (m_availableRelease.version.isEmpty() && m_availableRelease.tagName.isEmpty()) return;
+    if (!m_updateDialog) {
+        m_updateDialog = new UpdateDialog(this);
+        m_updateDialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_updateDialog, &UpdateDialog::installRequested, this, [this](const AppReleaseInfo &release) {
+            if (!m_appUpdater) return;
+            if (hasActiveTask()) {
+                if (m_updateDialog)
+                    m_updateDialog->showError(tr("Finish or cancel the active task before installing an update."));
+                return;
+            }
+            if (m_updateDialog) m_updateDialog->setInstalling(true);
+            m_appUpdater->startInstall(release);
+            updateWorkspaceActions();
+        });
+        connect(m_updateDialog, &UpdateDialog::skipRequested, this, [this](const QString &tag) {
+            auto &config = AppConfig::instance();
+            config.update.skippedVersion = tag;
+            config.save();
+            if (m_updatePillBtn) m_updatePillBtn->hide();
+        });
+        connect(m_updateDialog, &UpdateDialog::cancelRequested, this, [this] {
+            if (m_appUpdater && m_appUpdater->isBusy()) m_appUpdater->cancel();
+        });
+    }
+    m_updateDialog->setRelease(m_availableRelease);
+    m_updateDialog->setInstalling(m_appUpdater && m_appUpdater->isBusy());
+    m_updateDialog->show();
+    m_updateDialog->raise();
+    m_updateDialog->activateWindow();
+}
+
+void MainWindow::onAppUpdateCheckFinished(bool ok, bool updateAvailable, bool manual,
+                                          const AppReleaseInfo &release,
                                           const QString &error)
 {
     if (!ok) {
-        if (!error.isEmpty()) updateStatusBar(tr("Update check failed: %1").arg(error.left(80)));
+        if (m_settingsPage)
+            m_settingsPage->setUpdateCheckStatus(
+                error.isEmpty() ? tr("Update check failed.") : tr("Update check failed: %1").arg(error.left(80)),
+                false);
+        if (manual) {
+            QMessageBox::warning(this, tr("Update check failed"),
+                                 error.isEmpty() ? tr("Could not reach GitHub Releases.") : error);
+        } else if (!error.isEmpty()) {
+            updateStatusBar(tr("Update check failed: %1").arg(error.left(80)));
+        }
         return;
     }
-    if (!updateAvailable) return;
-    auto &config = AppConfig::instance();
-    if (latestVersion == config.update.skippedVersion) return;
 
-    auto *box = new QMessageBox(this);
-    box->setWindowTitle(tr("Update available"));
-    box->setText(tr("Yumu Studio %1 is available.\n\nYou are running %2.")
-        .arg(latestVersion, QStringLiteral(APP_VERSION)));
-    box->setInformativeText(tr("Open the release page to download it?"));
-    box->setIcon(QMessageBox::Information);
-    auto *download = box->addButton(tr("Go to download"), QMessageBox::YesRole);
-    auto *skip = box->addButton(tr("Skip this version"), QMessageBox::RejectRole);
-    box->addButton(tr("Later"), QMessageBox::NoRole);
-    box->setDefaultButton(download);
-    connect(box, &QMessageBox::finished, this, [box, releaseUrl, latestVersion, download, skip](int) {
-        if (box->clickedButton() == download) {
-            QDesktopServices::openUrl(QUrl(releaseUrl));
-        } else if (box->clickedButton() == skip) {
-            auto &config = AppConfig::instance();
-            config.update.skippedVersion = latestVersion;
-            config.save();
-        }
-        box->deleteLater();
-    });
-    box->show();
+    if (!updateAvailable) {
+        m_availableRelease = AppReleaseInfo{};
+        if (m_updatePillBtn) m_updatePillBtn->hide();
+        const QString upToDateMsg = tr("You are running the latest version (%1).")
+                                        .arg(QStringLiteral(APP_VERSION));
+        if (m_settingsPage) m_settingsPage->setUpdateCheckStatus(upToDateMsg, false);
+        if (manual) QMessageBox::information(this, tr("Up to date"), upToDateMsg);
+        return;
+    }
+
+    m_availableRelease = release;
+    const QString shownLatest = release.tagName.isEmpty() ? release.version : release.tagName;
+    if (m_settingsPage)
+        m_settingsPage->setUpdateCheckStatus(tr("Update available: %1").arg(shownLatest), false);
+
+    auto &config = AppConfig::instance();
+    if (!manual && shownLatest == config.update.skippedVersion)
+        return;
+
+    if (m_updatePillBtn) {
+        m_updatePillBtn->setText(tr("Update %1").arg(shownLatest));
+        m_updatePillBtn->setToolTip(tr("Click to review and install %1").arg(shownLatest));
+        m_updatePillBtn->show();
+    }
+    showUpdateDialog();
 }
 
 void MainWindow::startExport()
@@ -1248,7 +1421,17 @@ void MainWindow::showWorkspace()
 void MainWindow::updateStatusBar(const QString &message)
 {
     if (m_statusLabel) m_statusLabel->setText(message);
+    setStatusDot(hasActiveTask() ? "busy" : "ready");
     if (m_readyText) m_readyText->setText(hasActiveTask() ? tr("Working…") : tr("Ready"));
+}
+
+void MainWindow::setStatusDot(const char *state)
+{
+    if (!m_statusDot) return;
+    if (m_statusDot->property("state").toString() == QLatin1String(state)) return;
+    m_statusDot->setProperty("state", QString::fromLatin1(state));
+    m_statusDot->style()->unpolish(m_statusDot);
+    m_statusDot->style()->polish(m_statusDot);
 }
 
 void MainWindow::setProgress(int pct, const QString &message)
@@ -1264,6 +1447,7 @@ void MainWindow::setProgress(int pct, const QString &message)
         m_progressBar->show();
     }
     if (m_statusLabel) m_statusLabel->setText(message);
+    setStatusDot("busy");
     if (m_readyText) m_readyText->setText(tr("Working…"));
 }
 
@@ -1313,7 +1497,8 @@ void MainWindow::onGlossaryCardChanged()
 bool MainWindow::hasActiveTask() const
 {
     return m_transcriber->isBusy() || m_translator->isBusy()
-        || m_corrector->isBusy() || m_exporter->isBusy();
+        || m_corrector->isBusy() || m_exporter->isBusy()
+        || (m_appUpdater && m_appUpdater->isBusy());
 }
 
 void MainWindow::updateTaskPowerRequest(bool active)
@@ -1343,6 +1528,7 @@ void MainWindow::endTask()
 {
     updateTaskPowerRequest(false);
     m_progressBar->hide();
+    setStatusDot("ready");
     if (m_readyText) m_readyText->setText(tr("Ready"));
     updateWorkspaceActions();
 }

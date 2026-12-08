@@ -1,80 +1,118 @@
-/* Apple-inspired neutral surfaces for Qt Widgets. All colours are tokens. */
+/* ============================================================================
+   Yumu Studio — Apple-inspired design system for Qt Widgets.
+   Depth comes from layered materials + hairlines, not heavy shadows.
+   Light: #F5F5F7 canvas / white cards (Apple "grouped" palette).
+   Dark:  #1E1E21 canvas / #28282E cards.
+   All colours are theme tokens; see UiTheme::interpolate().
+   ========================================================================== */
+
+/* ── Type ramp defaults (tracking is applied in C++ — QSS has no tracking) ── */
 QWidget {
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif;
     font-size: 10pt;
     color: %text%;
     outline: none;
 }
+
 QMainWindow, QDialog { background: %windowBg%; }
 QWidget#yumuShell, QWidget#workspace, QWidget#pages, QWidget#settingsPage { background: %windowBg%; }
 
+/* ── Materials: sidebar (secondary material) over window canvas ─────────── */
 QFrame#sidebar {
-    background: %topBarBg%;
+    background: %sidebarBg%;
     border: none;
-    border-right: 1px solid %border%;
-}
-QLabel#brandTitle { font-size: 24pt; font-weight: 700; letter-spacing: -1px; }
-QLabel#brandSubtitle { color: %textMuted%; font-size: 8.5pt; }
-QLabel#pageTitle { font-size: 24pt; font-weight: 700; letter-spacing: -0.6px; }
-QLabel#pageTitleSmall { font-size: 15pt; font-weight: 600; letter-spacing: -0.2px; }
-QLabel#pageSubtitle { color: %textSecond%; font-size: 10pt; }
-QLabel#cardTitle, QLabel#yumuCardTitle { font-size: 12pt; font-weight: 600; }
-QLabel#rowTitle { font-size: 10pt; font-weight: 600; }
-QLabel#detailTitle { font-size: 18pt; font-weight: 600; letter-spacing: -0.3px; }
-QLabel#secondaryText { color: %textSecond%; background: transparent; }
-QLabel#statusPill {
-    color: %textSecond%;
-    background: %panelHover%;
-    border: 1px solid %border%;
-    border-radius: 7px;
-    padding: 4px 9px;
-    font-size: 8.5pt;
+    border-right: 1px solid %hairline%;
 }
 
+/* ── Sidebar type ramp ──────────────────────────────────────────────────── */
+QLabel#brandTitle { font-size: 21pt; font-weight: 700; }
+QLabel#brandSubtitle { color: %textMuted%; font-size: 8pt; font-weight: 600; }
+QLabel#pageTitle { font-size: 21pt; font-weight: 700; }
+QLabel#pageTitleSmall { font-size: 15pt; font-weight: 600; }
+QLabel#pageSubtitle { color: %textSecond%; font-size: 10pt; }
+QLabel#cardTitle, QLabel#yumuCardTitle { font-size: 12.5pt; font-weight: 600; }
+QLabel#rowTitle { font-size: 10pt; font-weight: 600; }
+QLabel#detailTitle { font-size: 17pt; font-weight: 600; }
+QLabel#sectionLabel { color: %textMuted%; font-size: 8pt; font-weight: 600; }
+QLabel#secondaryText { color: %textSecond%; background: transparent; }
+
+/* ── Top bar / status pill ──────────────────────────────────────────────── */
 QFrame#topBar {
     background: %topBarBg%;
     border: none;
-    border-bottom: 1px solid %border%;
+    border-bottom: 1px solid %hairline%;
 }
 QFrame#statusPillFrame {
-    background: %panelBg%;
-    border: 1px solid %border%;
-    border-radius: 14px;
+    background: %trackFill%;
+    border: none;
+    border-radius: 13px;
 }
-QFrame#statusDot { background: %success%; border-radius: 3px; }
+QFrame#statusDot { background: %success%; border-radius: 4px; }
+QFrame#statusDot[state="busy"] { background: %accent%; }
+QFrame#statusDot[state="warn"] { background: %warning%; }
+QFrame#statusDot[state="error"] { background: %danger%; }
+QLabel#statusPill {
+    color: %textSecond%;
+    background: %trackFill%;
+    border: none;
+    border-radius: 11px;
+    padding: 3px 10px;
+    font-size: 8.5pt;
+    font-weight: 500;
+}
 
+/* ── Navigation (sidebar) ───────────────────────────────────────────────── */
 QPushButton#navButton {
     background: transparent;
     color: %textSecond%;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 8px;
     padding: 8px 12px;
     text-align: left;
     font-weight: 500;
+    spacing: 10px;
 }
-QPushButton#navButton:hover { background: %panelHover%; color: %text%; }
+QPushButton#navButton:hover { background: %accentTint%; color: %text%; }
 QPushButton#navButton:checked {
-    background: %navActiveBg%;
+    background: %accentTint%;
     color: %navActiveText%;
-    border-color: %navActiveBorder%;
+    border-color: transparent;
     font-weight: 600;
 }
 QPushButton#navButton:focus { border-color: %accent%; }
+QPushButton#navButton:disabled { color: %textMuted%; }
 
+QPushButton#updatePillButton {
+    background: %accentTint%;
+    color: %accent%;
+    border: 1px solid %borderSoft%;
+    border-radius: 10px;
+    padding: 6px 12px;
+    text-align: left;
+    font-size: 9pt;
+    font-weight: 600;
+}
+QPushButton#updatePillButton:hover {
+    background: %accentTintStrong%;
+    border-color: %accent%;
+}
+QPushButton#updatePillButton:focus { border: 2px solid %accent%; padding: 5px 11px; }
+
+/* ── Cards & surfaces ───────────────────────────────────────────────────── */
 QFrame#surfaceCard, QFrame#yumuCard {
     background: %panelBg%;
-    border: 1px solid %border%;
+    border: 1px solid %borderSoft%;
     border-radius: 14px;
 }
 QFrame#commandBar { background: transparent; border: none; }
 QFrame#emptyWorkspace {
-    background: %timelineBg%;
+    background: transparent;
     border: 1px dashed %inputBorder%;
-    border-radius: 12px;
+    border-radius: 16px;
 }
-QLabel#emptyTitle { font-size: 20pt; font-weight: 600; letter-spacing: -0.4px; }
+QLabel#emptyTitle { font-size: 22pt; font-weight: 600; }
 QLabel#editorEmptyTitle { font-size: 13pt; font-weight: 600; }
-QLabel#emptySubtitleText { color: %textSecond%; font-size: 10pt; }
+QLabel#emptySubtitleText { color: %textSecond%; font-size: 10.5pt; }
 QLabel#emptyHint { color: %textMuted%; font-size: 8.5pt; }
 QToolButton#quietToolButton {
     background: transparent;
@@ -82,55 +120,62 @@ QToolButton#quietToolButton {
     border: 1px solid transparent;
     border-radius: 8px;
     padding: 6px 12px;
-    min-height: 20px;
+    min-height: 22px;
 }
 QToolButton#quietToolButton:hover { background: %panelHover%; color: %text%; }
-QToolButton#quietToolButton::menu-indicator { width: 8px; }
+QToolButton#quietToolButton:pressed { background: %trackFill%; }
+QToolButton#quietToolButton:focus { border-color: %accent%; }
+QToolButton#quietToolButton::menu-indicator { width: 10px; }
+
+/* ── Segmented control (Subtitles / Style / Glossary / Prompt) ─────────── */
 QFrame#segmentedBar {
-    background: %panelHover%;
-    border: 1px solid %borderSoft%;
-    border-radius: 10px;
+    background: %trackFill%;
+    border: none;
+    border-radius: 9px;
 }
 QPushButton#segmentedButton {
     background: transparent;
     color: %textSecond%;
     border: 1px solid transparent;
     border-radius: 7px;
-    padding: 5px 12px;
+    padding: 5px 14px;
     font-weight: 500;
 }
 QPushButton#segmentedButton:hover { color: %text%; }
 QPushButton#segmentedButton:checked {
     background: %panelBg%;
     color: %text%;
-    border-color: %border%;
+    border-color: %borderSoft%;
     font-weight: 600;
 }
+QPushButton#segmentedButton:focus { border-color: %accent%; }
+
 QFrame#rowCard, QFrame#detailPanel {
     background: %timelineBg%;
     border: 1px solid %borderSoft%;
-    border-radius: 10px;
+    border-radius: 12px;
 }
 QFrame#settingsSidebar {
     background: %panelBg%;
-    border: 1px solid %border%;
+    border: 1px solid %borderSoft%;
     border-radius: 14px;
 }
 
+/* ── Buttons ────────────────────────────────────────────────────────────── */
 QPushButton {
-    background: %panelHover%;
+    background: %panelBg%;
     color: %text%;
-    border: 1px solid %border%;
+    border: 1px solid %inputBorder%;
     border-radius: 8px;
-    padding: 6px 13px;
-    min-height: 22px;
+    padding: 5px 13px;
+    min-height: 24px;
+    font-weight: 500;
 }
-QPushButton:hover { background: %borderSoft%; }
-QPushButton:pressed { background: %border%; }
+QPushButton:hover { background: %panelHover%; }
+QPushButton:pressed { background: %trackFill%; }
 QPushButton:disabled { color: %textMuted%; background: %panelHover%; border-color: %borderSoft%; }
-QPushButton:focus, QToolButton:focus, QCheckBox:focus, QComboBox:focus {
-    border: 2px solid %accent%;
-}
+QPushButton:focus { border: 2px solid %accent%; padding: 4px 12px; }
+
 QPushButton#primaryButton, QPushButton#yumuBtn, QPushButton#pillBtn {
     background: %accent%;
     color: #FFFFFF;
@@ -146,8 +191,9 @@ QPushButton#primaryButton:pressed, QPushButton#yumuBtn:pressed, QPushButton#pill
     background: %accentPressed%; border-color: %accentPressed%;
 }
 QPushButton#primaryButton:focus, QPushButton#yumuBtn:focus, QPushButton#pillBtn:focus {
-    border: 2px solid %text%;
+    border: 2px solid %accentPressed%; padding: 6px 15px;
 }
+
 QPushButton#secondaryButton, QPushButton#yumuBtnSecondary, QPushButton#pillBtnSecondary {
     background: %panelBg%;
     color: %text%;
@@ -162,9 +208,10 @@ QPushButton#quietButton {
     background: transparent;
     color: %textSecond%;
     border: 1px solid transparent;
-    padding: 6px 10px;
+    padding: 6px 11px;
 }
 QPushButton#quietButton:hover { background: %panelHover%; color: %text%; }
+QPushButton#quietButton:focus { border-color: %accent%; }
 QPushButton#dangerButton, QPushButton#pillBtnDanger {
     background: %danger%;
     color: #FFFFFF;
@@ -172,36 +219,53 @@ QPushButton#dangerButton, QPushButton#pillBtnDanger {
     border-radius: 8px;
     font-weight: 600;
 }
-QPushButton#dangerButton:hover, QPushButton#pillBtnDanger:hover { background: %dangerBgHover%; }
+QPushButton#dangerButton:hover, QPushButton#pillBtnDanger:hover { background: %dangerHover%; border-color: %dangerHover%; }
+QPushButton#dangerButton:pressed, QPushButton#pillBtnDanger:pressed { background: %dangerPressed%; border-color: %dangerPressed%; }
 QPushButton#microBtn {
     background: transparent;
     color: %textSecond%;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 4px 8px;
+    padding: 3px 8px;
     font-size: 8.5pt;
     font-weight: 500;
 }
-QPushButton#microBtn:hover { background: %panelHover%; color: %text%; border-color: %border%; }
-QPushButton#presetCard {
+QPushButton#microBtn:hover { background: %panelHover%; color: %text%; }
+QPushButton#microBtn:focus { border-color: %accent%; }
+/* Style gallery cards (預設庫 / 我的樣式). Frame-only button: the thumbnail
+   and labels are child widgets laid out inside it. QSS min-height is the one
+   that actually wins against the global QPushButton min-height, so the card
+   can never collapse below the content stack (96px thumb + labels). */
+QPushButton#styleCard {
     background: %timelineBg%;
-    border: 1px solid %border%;
-    border-radius: 10px;
+    border: 1px solid %borderSoft%;
+    border-radius: 12px;
     padding: 8px;
+    min-height: 172px;
     color: %text%;
 }
-QPushButton#presetCard:hover { border-color: %inputBorder%; }
-QPushButton#presetCard:checked { border-color: %accent%; background: %navActiveBg%; }
+QPushButton#styleCard:hover { border-color: %inputBorder%; background: %panelHover%; }
+QPushButton#styleCard:checked { border-color: %accent%; background: %accentTint%; }
+QPushButton#styleCard:focus { border: 1px solid %accent%; padding: 8px; }
+QLabel#styleCardName { color: %text%; font-size: 11pt; font-weight: 600; }
+QLabel#styleCardTag { color: %textMuted%; font-size: 8.5pt; }
+QLabel#emptyStateGlyph {
+    background: %panelHover%; border-radius: 16px;
+    color: %textMuted%; font-size: 26pt; font-weight: 700;
+}
+QLabel#emptyStateTitle { color: %text%; font-size: 13pt; font-weight: 600; }
 QPushButton#posBtn {
     background: %panelHover%;
-    border: 1px solid %border%;
-    border-radius: 7px;
+    border: 1px solid %borderSoft%;
+    border-radius: 8px;
     min-width: 40px;
     min-height: 40px;
     color: %textMuted%;
 }
+QPushButton#posBtn:hover { color: %text%; border-color: %inputBorder%; }
 QPushButton#posBtn:checked { background: %accent%; color: #FFFFFF; border-color: %accent%; }
 
+/* ── Inputs ─────────────────────────────────────────────────────────────── */
 QLineEdit, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {
     background: %inputBg%;
     border: 1px solid %inputBorder%;
@@ -211,11 +275,13 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {
     selection-background-color: %accent%;
     selection-color: #FFFFFF;
 }
+QLineEdit::placeholder, QTextEdit::placeholder, QPlainTextEdit::placeholder { color: %textMuted%; }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover, QPlainTextEdit:hover {
     border-color: %textMuted%;
 }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus, QPlainTextEdit:focus {
     border: 2px solid %accent%;
+    padding: 5px 9px;
 }
 QComboBox {
     background: %inputBg%;
@@ -224,9 +290,11 @@ QComboBox {
     padding: 5px 26px 5px 10px;
     color: %text%;
     min-height: 24px;
+    selection-background-color: %accent%;
+    selection-color: #FFFFFF;
 }
 QComboBox:hover { border-color: %textMuted%; }
-QComboBox:focus { border: 2px solid %accent%; }
+QComboBox:focus { border: 2px solid %accent%; padding: 4px 25px 4px 9px; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox::down-arrow {
     image: url(:/icons/chevron-down.svg);
@@ -235,55 +303,62 @@ QComboBox::down-arrow {
 }
 QComboBox QAbstractItemView {
     background: %menuBg%;
-    border: 1px solid %border%;
-    border-radius: 8px;
+    border: 1px solid %hairline%;
+    border-radius: 10px;
     selection-background-color: %menuItemSelectedBg%;
     selection-color: %menuItemSelectedText%;
     padding: 4px;
+    outline: none;
 }
+QComboBox QAbstractItemView::item { padding: 2px 10px; border-radius: 6px; min-height: 22px; }
+QComboBox QAbstractItemView::item:selected { background: %menuItemSelectedBg%; color: %menuItemSelectedText%; }
+
 QCheckBox, QRadioButton { spacing: 8px; color: %text%; }
 QCheckBox::indicator {
     width: 17px; height: 17px;
     border: 1px solid %inputBorder%;
-    border-radius: 4px;
+    border-radius: 4.5px;
     background: %inputBg%;
 }
+QCheckBox::indicator:hover { border-color: %textMuted%; }
 QCheckBox::indicator:checked {
     background: %accent%;
     border-color: %accent%;
     image: url(:/icons/check.svg);
 }
-QCheckBox::indicator:hover { border-color: %textMuted%; }
+QCheckBox:focus::indicator { border-color: %accent%; }
 QRadioButton::indicator {
     width: 17px; height: 17px;
     border-radius: 9px;
     border: 1px solid %inputBorder%;
     background: %inputBg%;
 }
-QRadioButton::indicator:checked { border: 5px solid %accent%; background: %panelBg%; }
+QRadioButton::indicator:hover { border-color: %textMuted%; }
+QRadioButton::indicator:checked { border: 5.5px solid %accent%; background: %panelBg%; }
+QRadioButton:focus::indicator { border-color: %accent%; }
 
+/* ── Tables — caption-style header, hairline row separators ─────────────── */
 QTableWidget, QTableView {
     background: %panelBg%;
-    border: 1px solid %border%;
-    border-radius: 10px;
-    gridline-color: %borderSoft%;
+    border: none;
+    gridline-color: transparent;
     color: %text%;
-    selection-background-color: %navActiveBg%;
+    selection-background-color: %accentTint%;
     selection-color: %text%;
-    alternate-background-color: %timelineBg%;
+    alternate-background-color: %rowAlt%;
     outline: none;
 }
 QHeaderView::section {
-    background: %panelBg%;
+    background: transparent;
     color: %textMuted%;
     border: none;
-    border-bottom: 1px solid %border%;
-    padding: 7px 9px;
-    font-size: 8.5pt;
+    border-bottom: 1px solid %hairline%;
+    padding: 6px 9px;
+    font-size: 8pt;
     font-weight: 600;
 }
-QTableWidget::item, QTableView::item { padding: 6px 8px; border-bottom: 1px solid %borderSoft%; }
-QTableWidget::item:selected, QTableView::item:selected { background: %navActiveBg%; color: %text%; }
+QTableWidget::item, QTableView::item { padding: 6px 9px; border: none; border-bottom: 1px solid %borderSoft%; }
+QTableWidget::item:selected, QTableView::item:selected { background: %accentTint%; color: %text%; }
 
 QListWidget#modelList {
     background: %timelineBg%;
@@ -299,8 +374,9 @@ QListWidget#modelList::item {
     margin: 2px;
 }
 QListWidget#modelList::item:hover { background: %panelHover%; color: %text%; }
-QListWidget#modelList::item:selected { background: %navActiveBg%; color: %navActiveText%; font-weight: 600; }
+QListWidget#modelList::item:selected { background: %accentTint%; color: %navActiveText%; font-weight: 600; }
 
+/* ── Scrollbars — thin, unobtrusive ─────────────────────────────────────── */
 QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px; border: none; }
 QScrollBar::handle:vertical { background: %scrollHandle%; border-radius: 4px; min-height: 36px; }
 QScrollBar::handle:vertical:hover { background: %scrollHandleHover%; }
@@ -310,73 +386,80 @@ QScrollBar::handle:horizontal { background: %scrollHandle%; border-radius: 4px; 
 QScrollBar::handle:horizontal:hover { background: %scrollHandleHover%; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; border: none; background: none; }
 
+/* ── Menus & popovers ───────────────────────────────────────────────────── */
 QMenu {
     background: %menuBg%;
-    border: 1px solid %border%;
-    border-radius: 10px;
+    border: 1px solid %hairline%;
+    border-radius: 12px;
     padding: 5px;
     color: %menuItem%;
 }
-QMenu::item { padding: 7px 13px; border-radius: 6px; }
+QMenu::item { padding: 6px 22px 6px 12px; border-radius: 7px; }
 QMenu::item:selected { background: %menuItemSelectedBg%; color: %menuItemSelectedText%; }
-QMenu::separator { height: 1px; background: %borderSoft%; margin: 5px 8px; }
+QMenu::separator { height: 1px; background: %hairline%; margin: 5px 10px; }
 QToolTip {
     background: %tooltipBg%;
     color: %tooltipText%;
     border: none;
-    border-radius: 7px;
+    border-radius: 6px;
     padding: 6px 9px;
 }
+
+/* ── Status bar / progress ──────────────────────────────────────────────── */
 QStatusBar {
-    background: %topBarBg%;
-    border-top: 1px solid %border%;
+    background: transparent;
+    border-top: 1px solid %hairline%;
     color: %textSecond%;
     font-size: 8.5pt;
     padding: 2px 8px;
 }
 QStatusBar::item { border: none; }
 QProgressBar {
-    background: %panelHover%;
+    background: %trackFill%;
     border: none;
-    border-radius: 3px;
-    text-visible: false;
+    border-radius: 2px;
 }
-QProgressBar::chunk { background: %accent%; border-radius: 3px; }
+QProgressBar::chunk { background: %accent%; border-radius: 2px; }
+
+/* ── Splitter ───────────────────────────────────────────────────────────── */
 QSplitter::handle { background: transparent; }
 QSplitter::handle:horizontal { width: 12px; }
 QSplitter::handle:vertical { height: 12px; }
-QSplitter#topSplit::handle:horizontal:hover { background: %borderSoft%; }
+QSplitter#topSplit::handle:horizontal:hover { background: %accentTint%; }
+
+/* ── Group boxes ────────────────────────────────────────────────────────── */
 QGroupBox {
     background: %panelBg%;
-    border: 1px solid %border%;
+    border: 1px solid %borderSoft%;
     border-radius: 12px;
     margin-top: 14px;
     padding: 12px;
     font-weight: 600;
 }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: %textSecond%; }
+
 QFrame#settingsSeparator, QFrame#settingsDivider { background: %borderSoft%; max-height: 1px; border: 0; }
 QFrame#yumuToolbar, QFrame#yumuHeader, QFrame#yumuDialogHeader {
     background: %panelBg%;
-    border: 1px solid %border%;
+    border: 1px solid %borderSoft%;
     border-radius: 12px;
 }
-QFrame#previewCanvas { background: #111114; border: 1px solid %border%; border-radius: 10px; }
-QSlider#yumuProgress::groove:horizontal { height: 4px; border-radius: 2px; background: %borderSoft%; }
-QSlider#yumuProgress::sub-page:horizontal { background: %accent%; border-radius: 2px; }
-QSlider#yumuProgress::add-page:horizontal { background: %borderSoft%; border-radius: 2px; }
-QSlider#yumuProgress::handle:horizontal {
-    width: 14px; height: 14px; margin: -5px 0;
-    background: %panelBg%; border: 1px solid %inputBorder%; border-radius: 7px;
-}
-QSlider#yumuVolume::groove:vertical { width: 4px; border-radius: 2px; background: %borderSoft%; }
-QSlider#yumuVolume::add-page:vertical { background: %accent%; border-radius: 2px; }
-QSlider#yumuVolume::handle:vertical {
-    height: 12px; width: 12px; margin: 0 -4px;
+QFrame#previewCanvas { background: transparent; border: none; }
+
+/* ── Sliders (preview player) ──────────────────────────────────────────── */
+/* The seek scrubber is a custom-painted QWidget (ScrubberBar in videopreview.
+   cpp) using UiTheme tokens; only the volume pill is a styled QSlider.
+   Qt semantics: sub-page = the filled part from the quiet (left) end. */
+QSlider#yumuVolume::groove:horizontal { height: 4px; border-radius: 2px; background: %border%; }
+QSlider#yumuVolume::sub-page:horizontal { background: %accent%; border-radius: 2px; }
+QSlider#yumuVolume::add-page:horizontal { background: %border%; border-radius: 2px; }
+QSlider#yumuVolume::handle:horizontal {
+    width: 12px; height: 12px; margin: -4px 0;
     background: %panelBg%; border: 1px solid %inputBorder%; border-radius: 6px;
 }
-QDialogButtonBox QPushButton { min-width: 78px; }
-QMessageBox QPushButton { min-width: 72px; }
-QTabWidget::pane { border: 1px solid %border%; border-radius: 10px; background: %panelBg%; }
-QTabBar::tab { background: transparent; color: %textSecond%; padding: 7px 12px; }
-QTabBar::tab:selected { color: %text%; border-bottom: 2px solid %accent%; }
+
+QDialogButtonBox QPushButton { min-width: 84px; }
+QMessageBox QPushButton { min-width: 78px; }
+QTabWidget::pane { border: 1px solid %borderSoft%; border-radius: 10px; background: %panelBg%; }
+QTabBar::tab { background: transparent; color: %textSecond%; padding: 7px 14px; }
+QTabBar::tab:selected { color: %text%; border-bottom: 2px solid %accent%; font-weight: 600; }

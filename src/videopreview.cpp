@@ -1,6 +1,9 @@
 #include "videopreview.h"
 #include "timefmt.h"
 #include "uitheme.h"
+#include "uiicon.h"
+#include "playbackcues.h"
+#include "springanimation.h"
 #include "appconfig.h"
 #include "hardwareprobe.h"
 #include <QDateTime>
@@ -25,12 +28,21 @@
 #include <QImage>
 #include <QUrl>
 #include <QMetaObject>
-#include <QThreadPool>
-#include <QRunnable>
 #include <QPointer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace {
-constexpr int SLIDER_MAX = 100000;
+// The scrubber's hover-glow is a gentle spring; keep it instant when the
+// user has turned Windows' "show animations" off (docs/APPLE_DESIGN.md).
+bool playerAnimationsEnabled() {
+#ifdef Q_OS_WIN
+    BOOL enabled = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return enabled != FALSE;
+#endif
+    return true;
+}
 
 double mainLineH(const SubtitleStyle &s) {
     return qMax(1, s.fontSize) * 1.25 + qMax(0, s.outlineWidth) * 2.0 + 8.0;
@@ -42,13 +54,13 @@ bool wantsTranslationLine(const SubtitleStyle &s, const SubtitleEntry *e) {
     return s.bilingualEnabled && e && !e->translation.isEmpty();
 }
 
-// Top-level window overlay for HW zero-copy path: composited by DWM above
-// the QVideoWidget's native D3D surface. Regular child widgets are always
-// beneath the native surface on Windows.
+// Top-level window overlay for QVideoWidget: composited by DWM above the
+// native D3D/QRhi video surface for both CPU and GPU decode modes. Owned by
+// VideoPreview so Windows keeps its Z-order pinned to the app window.
 class TopLevelSubtitleOverlay : public QWidget {
 public:
     explicit TopLevelSubtitleOverlay(VideoPreview *host)
-        : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint)
+        : QWidget(host, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint)
         , m_host(host) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -56,7 +68,6 @@ public:
         setAttribute(Qt::WA_ShowWithoutActivating, true);
         setAutoFillBackground(false);
         setWindowOpacity(1.0);
-        setWindowFlag(Qt::Tool, true);
     }
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -68,16 +79,16 @@ private:
 
 void TopLevelSubtitleOverlay::paintEvent(QPaintEvent *e) {
     Q_UNUSED(e)
-    if (!m_host || !m_host->isHardwarePreview()) return;
+    if (!m_host) return;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     m_host->renderHardwareOverlay(p);
 }
 
-// Top-level floating volume strip. Must be a real window (not a child):
+// Top-level floating volume pill. Must be a real window (not a child):
 // in HW mode the video is a native D3D surface and DWM always composites it
 // above alien child widgets — only a top-level window can float over it.
-// Styling comes from the app QSS (QWidget#volumePopup + QSlider#yumuVolume).
+// The card look (popover bg + hairline) is styled inline in refreshChrome().
 class VolumePopup : public QWidget {
 public:
     explicit VolumePopup(QWidget *host)
@@ -90,9 +101,174 @@ public:
     }
 };
 
+// Top-level floating timecode pill for the scrubber. Must be a real window
+// (not a child): in HW mode QVideoWidget is a native D3D surface and DWM
+// always composites it above alien child widgets.
+class HoverTimePopup : public QWidget {
+public:
+    explicit HoverTimePopup(QWidget *host)
+        : QWidget(host, Qt::Tool | Qt::FramelessWindowHint
+                      | Qt::WindowTransparentForInput
+                      | Qt::WindowDoesNotAcceptFocus
+                      | Qt::NoDropShadowWindowHint) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAutoFillBackground(false);
+        setObjectName(QStringLiteral("hoverTimePopup"));
+    }
+};
+
+// Custom scrubber for the preview (replaces QSlider#yumuProgress): a quiet
+// 4px hairline at rest that grows toward the pointer on hover via an
+// interruptible spring (retargeted from the current presentation value —
+// never a fixed-duration easing), draws one tick per subtitle start for
+// wayfinding, and scrubs 1:1 with the pointer. Painted from UiTheme tokens
+// only, per docs/APPLE_DESIGN.md. No Q_OBJECT (moc-free callback style,
+// matching SpringChannel).
+class ScrubberBar : public QWidget {
+public:
+    // Callbacks into VideoPreview (all null-safe).
+    struct Hooks {
+        std::function<void()>          scrubStarted;
+        std::function<void(qreal)>     scrubMoved;      // preview while dragging
+        std::function<void(qreal)>     scrubCommitted;  // final position
+        std::function<void(qreal,bool)> hoverChanged;   // norm + on/off
+        std::function<void(int)>       stepRequested;   // keyboard, ±ms
+    } hooks;
+
+    explicit ScrubberBar(QWidget *parent) : QWidget(parent) {
+        setFixedHeight(22);
+        setFocusPolicy(Qt::StrongFocus);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    void setValue(qreal v) {
+        v = qBound(0.0, v, 1.0);
+        if (m_scrubbing) return;                         // keep 1:1 with pointer
+        if (qFuzzyCompare(m_value + 1.0, v + 1.0)) return;
+        m_value = v;
+        update();
+    }
+    qreal value() const { return m_value; }
+    void setCues(const QVector<qreal> &cues) { if (m_cues == cues) return; m_cues = cues; update(); }
+    bool isScrubbing() const { return m_scrubbing; }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const qreal trackY = height() / 2.0;
+        // Track breathes with hover/scrub: 4px hairline → 7px target-sized rail.
+        const qreal th = 4.0 + 3.0 * m_expand;
+        const QRectF track(3.0, trackY - th / 2.0, qMax(0.0, width() - 6.0), th);
+        const qreal playX = track.left() + m_value * track.width();
+        p.setPen(Qt::NoPen);
+        p.setBrush(UiTheme::trackFill());
+        p.drawRoundedRect(track, th / 2.0, th / 2.0);
+        if (m_value > 0.0) {
+            p.setBrush(UiTheme::accent());
+            p.drawRoundedRect(QRectF(track.left(), trackY - th / 2.0, playX - track.left(), th), th / 2.0, th / 2.0);
+        }
+        // Subtitle cue ticks sit above both halves; slightly brighter as the
+        // track grows (they preview "what's ahead"). theme-tuned hairline
+        // colour keeps them visible over both trackFill and accent.
+        if (!m_cues.isEmpty() && track.width() > 0) {
+            QColor tick = UiTheme::border();
+            tick.setAlpha(m_expand > 0.5 ? 210 : 150);
+            p.setBrush(tick);
+            for (qreal t : m_cues) {
+                const qreal x = track.left() + t * track.width() - 1.0;
+                p.drawRoundedRect(QRectF(x, trackY - th / 2.0 - 1.0, 2.0, th + 2.0), 1.0, 1.0);
+            }
+        }
+        // Handle only appears with the grown track — the affordance follows
+        // the pointer's arrival, not the value.
+        if (m_expand > 0.05) {
+            p.setPen(QPen(UiTheme::border(), 1.0));
+            p.setBrush(UiTheme::popoverBg());
+            const qreal d = 8.0 + 6.0 * m_expand;
+            p.drawEllipse(QPointF(qBound(track.left(), playX, track.right()), trackY), d / 2.0, d / 2.0);
+        }
+        if (hasFocus()) {   // keyboard-focus edge per docs/APPLE_DESIGN.md
+            QColor ring = UiTheme::accent();
+            ring.setAlpha(120);
+            p.setPen(QPen(ring, 2.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 7, 7);
+        }
+    }
+    void enterEvent(QEnterEvent *e) override { m_hovering = true; retargetExpand(); QWidget::enterEvent(e); }
+    void leaveEvent(QEvent *e) override { m_hovering = false; retargetExpand(); if (hooks.hoverChanged) hooks.hoverChanged(m_value, false); QWidget::leaveEvent(e); }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() != Qt::LeftButton) { e->ignore(); return; }
+        m_scrubbing = true;
+        if (hooks.scrubStarted) hooks.scrubStarted();
+        const qreal norm = normAt(e->position().x());
+        m_value = norm;
+        if (hooks.scrubMoved) hooks.scrubMoved(norm);
+        update();
+        e->accept();
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        const qreal norm = normAt(e->position().x());
+        if (m_scrubbing) {
+            m_value = norm;
+            if (hooks.scrubMoved) hooks.scrubMoved(norm);
+            update();
+            e->accept();
+            return;
+        }
+        if (hooks.hoverChanged) hooks.hoverChanged(norm, true);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton && m_scrubbing) {
+            m_scrubbing = false;
+            const qreal norm = normAt(e->position().x());
+            m_value = norm;
+            if (hooks.scrubCommitted) hooks.scrubCommitted(norm);
+            update();
+            e->accept();
+        }
+    }
+    // Double-click: one press already seeks; swallow the second so a stray
+    // double-click cannot jump twice.
+    void mouseDoubleClickEvent(QMouseEvent *e) override { e->accept(); }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (e->key() == Qt::Key_Left)  { if (hooks.stepRequested) hooks.stepRequested(-5000); e->accept(); return; }
+        if (e->key() == Qt::Key_Right) { if (hooks.stepRequested) hooks.stepRequested(5000);  e->accept(); return; }
+        QWidget::keyPressEvent(e);
+    }
+
+private:
+    qreal normAt(qreal x) const {
+        const qreal w = qMax(1.0, width() - 6.0);   // mirrors paintEvent's 3px insets
+        return qBound(0.0, (x - 3.0) / w, 1.0);
+    }
+    void retargetExpand() {
+        const qreal target = (m_hovering || m_scrubbing) ? 1.0 : 0.0;
+        if (!playerAnimationsEnabled()) { m_expand = target; update(); return; }
+        if (!m_expandSpring) {
+            m_expandSpring = new Spring::SpringChannel(this);
+            m_expandSpring->onUpdate = [this](qreal v) { m_expand = qBound(0.0, v, 1.0); update(); };
+        }
+        // Interruptible by design: re-targets from the live value + velocity.
+        m_expandSpring->configure(m_expand, target, 0.28, 1.0);
+    }
+
+    bool m_hovering = false;
+    bool m_scrubbing = false;
+    qreal m_value = 0.0;
+    qreal m_expand = 0.0;
+    QVector<qreal> m_cues;
+    Spring::SpringChannel *m_expandSpring = nullptr;
+};
+
 QString VideoPreview::hardwareEnvValue(bool enabled) {
     return enabled ? QStringLiteral("d3d11va,d3d12va,dxva2")
-                   : QStringLiteral("");
+                   : QStringLiteral(",");
 }
 
 void VideoPreview::applyHardwareDecodePreference() {
@@ -102,9 +278,9 @@ void VideoPreview::applyHardwareDecodePreference() {
         qputenv("QT_DISABLE_HW_TEXTURES_CONVERSION", "0");
         qDebug() << "[VideoPreview] HW ON QT_FFMPEG_DECODING_HW_DEVICE_TYPES=" << hw;
     } else {
-        qunsetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
-        qunsetenv("QT_DISABLE_HW_TEXTURES_CONVERSION");
-        qDebug() << "[VideoPreview] HW OFF - unset env, use default SW + fallback";
+        qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
+        qputenv("QT_DISABLE_HW_TEXTURES_CONVERSION", "1");
+        qDebug() << "[VideoPreview] HW OFF - force CPU SW decode (QT_FFMPEG_DECODING_HW_DEVICE_TYPES=,)";
     }
     qputenv("QT_FFMPEG_HW_ALLOW_PROFILE_MISMATCH", "0");
     m_hardwareDecodeActive = m_hardwarePreview;
@@ -130,6 +306,7 @@ void VideoPreview::verifyHardwareDecode(const QVideoFrame &frame) {
 }
 
 VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
+    setFocusPolicy(Qt::ClickFocus);
     m_hardwarePreview = AppConfig::instance().preview.hardwarePreview;
     m_subtitleStyle = SubtitleStyle();
     m_hasSubtitleStyle = true;
@@ -142,70 +319,88 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
     m_audio->setVolume(m_muted ? 0.0f : m_volume);
     m_audio->setMuted(m_muted);
 
-    m_sink = new QVideoSink(this);
     m_videoWidget = new QVideoWidget(this);
     m_videoWidget->setAspectRatioMode(Qt::KeepAspectRatio);
+    m_videoWidget->setMouseTracking(true);
     m_videoWidget->hide();
-    m_videoWidget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_topLevelOverlay = new TopLevelSubtitleOverlay(this);
     m_topLevelOverlay->hide();
 
     applyHardwareDecodePreference();
+    m_player->setVideoOutput(m_videoWidget);
+    if (QVideoSink *sink = m_videoWidget->videoSink()) {
+        connect(sink, &QVideoSink::videoFrameChanged, this, &VideoPreview::onSinkFrame, Qt::UniqueConnection);
+    }
+    installVideoSurfaceFilters();
     applyHardwareMode();
 
-    // Sink runs on the GUI thread; conversion happens on the thread pool.
-    connect(m_sink, &QVideoSink::videoFrameChanged, this, &VideoPreview::onSinkFrame);
+    m_scrubClock.start();
+    m_seekTimer = new QTimer(this);
+    m_seekTimer->setSingleShot(true);
+    connect(m_seekTimer, &QTimer::timeout, this, &VideoPreview::onSeekTimerTimeout);
 
-    m_slider  = new QSlider(Qt::Horizontal, this);
-    m_slider->setRange(0, SLIDER_MAX);
-    m_slider->setPageStep(SLIDER_MAX / 100);
-    m_slider->setTickPosition(QSlider::NoTicks);
-    m_slider->setObjectName(QStringLiteral("yumuProgress"));
+    m_bar = new ScrubberBar(this);
+    m_bar->setObjectName(QStringLiteral("yumuScrubber"));
 
-    m_playBtn = new QPushButton(QString::fromUtf8("\xe2\x96\xb6"), this);
+    // Pill-backed glyph button: silent at rest, a soft tint appears on hover
+    // and deepens on press — feedback on pointer-down, never on release.
+    m_playBtn = new QPushButton(this);
     m_playBtn->setObjectName(QStringLiteral("playBtn"));
-    m_playBtn->setFixedSize(32, 32);
+    m_playBtn->setFixedSize(36, 30);
+    m_playBtn->setIconSize(QSize(16, 16));
     m_playBtn->setFlat(true);
     m_playBtn->setCursor(Qt::PointingHandCursor);
     m_playBtn->setToolTip(tr("播放 / 暫停 (Space)"));
+    m_playBtn->setAccessibleName(tr("播放 / 暫停 (Space)"));
 
     m_timeLabel = new QLabel("00:00 / 00:00", this);
-    m_timeLabel->setMinimumWidth(100);
-    m_timeLabel->setVisible(false); // pastel mockup has no time text in the bar
+    m_timeLabel->setMinimumWidth(90);
+    m_timeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // Wayfinding: always show elapsed / total (TimeFmt gives integral ms math).
+    m_timeLabel->setVisible(true);
 
-    m_hoverLabel = new QLabel(this);
+    m_hoverPopup = new HoverTimePopup(this);
+    m_hoverLabel = new QLabel(m_hoverPopup);
     m_hoverLabel->setAlignment(Qt::AlignCenter);
-    m_hoverLabel->hide();
     m_hoverLabel->setFixedHeight(24);
-    m_hoverLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_hoverLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    auto *hoverLay = new QHBoxLayout(m_hoverPopup);
+    hoverLay->setContentsMargins(0, 0, 0, 0);
+    hoverLay->setSpacing(0);
+    hoverLay->addWidget(m_hoverLabel);
+    m_hoverPopup->hide();
 
-    // Mockup: vertical volume strip floating above the mute button.
+    // Volume: the speaker button toggles mute; hovering it reveals a
+    // horizontal pill (slider + percent) anchored above it, and the wheel
+    // over the button adjusts volume in 5% steps without ever opening it.
     m_muteBtn = new QPushButton(this);
     m_muteBtn->setObjectName(QStringLiteral("muteBtn"));
-    m_muteBtn->setFixedSize(28, 28);
+    m_muteBtn->setFixedSize(32, 30);
+    m_muteBtn->setIconSize(QSize(16, 16));
     m_muteBtn->setFlat(true);
     m_muteBtn->setCursor(Qt::PointingHandCursor);
     m_muteBtn->setToolTip(tr("靜音 / 取消靜音"));
+    m_muteBtn->setAccessibleName(tr("靜音 / 取消靜音"));
 
     m_volumePopup = new VolumePopup(this);
-    m_volumeSlider = new QSlider(Qt::Vertical, m_volumePopup);
+    m_volumeSlider = new QSlider(Qt::Horizontal, m_volumePopup);
     m_volumeSlider->setObjectName(QStringLiteral("yumuVolume"));
     m_volumeSlider->setRange(0, 100);
     m_volumeSlider->setValue(qRound(m_volume * 100));
-    m_volumeSlider->setFixedWidth(20);
-    m_volumeSlider->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     m_volumeSlider->setPageStep(10);
     m_volumeSlider->setSingleStep(5);
     m_volumeSlider->setTickPosition(QSlider::NoTicks);
     m_volumeSlider->setToolTip(tr("音量"));
-    m_volumeSlider->setInvertedAppearance(false);
-    m_volumeSlider->setInvertedControls(false);
     m_volumeSlider->setAttribute(Qt::WA_Hover, true);
-    m_volumeSlider->setMouseTracking(true);
-    auto *popLay = new QVBoxLayout(m_volumePopup);
-    popLay->setContentsMargins(8, 8, 8, 8);
-    popLay->setSpacing(0);
-    popLay->addWidget(m_volumeSlider);
+    m_volumeReadout = new QLabel(m_volumePopup);
+    m_volumeReadout->setFixedWidth(36);
+    m_volumeReadout->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_volumeReadout->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto *popLay = new QHBoxLayout(m_volumePopup);
+    popLay->setContentsMargins(10, 6, 10, 6);
+    popLay->setSpacing(6);
+    popLay->addWidget(m_volumeSlider, 1);
+    popLay->addWidget(m_volumeReadout);
     m_volumePopup->hide();
     m_muteBtn->setAttribute(Qt::WA_Hover, true);
 
@@ -231,11 +426,12 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
 
     auto *controls = new QHBoxLayout;
     controls->addWidget(m_playBtn);
-    controls->addWidget(m_slider, 1);
+    controls->addWidget(m_bar, 1);
     controls->addWidget(m_timeLabel);
     controls->addSpacing(6);
     controls->addWidget(m_muteBtn);
-    controls->setSpacing(8);
+    controls->setSpacing(10);
+    controls->setContentsMargins(8, 4, 8, 4);
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -244,9 +440,6 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
     root->setSpacing(4);
 
     connect(m_playBtn, &QPushButton::clicked,  this, &VideoPreview::onPlayPause);
-    connect(m_slider,  &QSlider::sliderMoved,  this, &VideoPreview::onSliderMoved);
-    connect(m_slider,  &QSlider::sliderPressed, this, &VideoPreview::onSliderPressed);
-    connect(m_slider,  &QSlider::sliderReleased, this, &VideoPreview::onSliderReleased);
     connect(m_volumeSlider, &QSlider::valueChanged, this, &VideoPreview::onVolumeSliderChanged);
     connect(m_muteBtn, &QPushButton::clicked, this, &VideoPreview::onMuteToggled);
     connect(m_volumeSlider, &QSlider::sliderPressed, this, [this] {
@@ -257,6 +450,30 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
         m_volumeHovering = false;
         scheduleVolumeHide();
     });
+    // Scrubber hooks: press/move/release feed the frame-paced ScrubCoalescer so
+    // UI stays 1:1 while decoder seeks are coalesced and paused during drag.
+    m_bar->hooks.scrubStarted = [this] {
+        beginScrub();
+        if (m_player->duration() > 0 && m_hoverPopup) {
+            updateHoverPopupGeometry(m_bar->value());
+            if (!m_hoverPopup->isVisible()) {
+                m_hoverPopup->show();
+                m_hoverPopup->raise();
+            }
+        }
+    };
+    m_bar->hooks.scrubMoved = [this](qreal norm) { onScrubMoved(norm); };
+    m_bar->hooks.scrubCommitted = [this](qreal norm) {
+        onScrubCommitted(norm);
+        if (m_hoverPopup && m_bar && !m_bar->underMouse()) {
+            m_hovering = false;
+            m_hoverPopup->hide();
+        }
+    };
+    m_bar->hooks.hoverChanged = [this](qreal norm, bool on) { onScrubHover(norm, on); };
+    m_bar->hooks.stepRequested = [this](int deltaMs) {
+        if (m_player->duration() > 0) applyPosition(m_player->position() + deltaMs);
+    };
     connect(m_player,  &QMediaPlayer::positionChanged, this, &VideoPreview::onPositionChanged);
     connect(m_player,  &QMediaPlayer::durationChanged, this, &VideoPreview::onDurationChanged);
     connect(m_player,  &QMediaPlayer::playbackStateChanged, this, &VideoPreview::onPlayerStateChanged);
@@ -264,7 +481,6 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
     connect(m_player, &QMediaPlayer::errorOccurred, this, &VideoPreview::onPlayerErrorOccurred);
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, &VideoPreview::onPlayerMediaStatusChanged);
 
-    m_slider->installEventFilter(this);
     m_muteBtn->installEventFilter(this);
     m_volumePopup->installEventFilter(this);
     m_volumeSlider->installEventFilter(this);
@@ -272,6 +488,11 @@ VideoPreview::VideoPreview(QWidget *parent) : QWidget(parent) {
 }
 
 VideoPreview::~VideoPreview() {
+    if (m_hoverPopup) {
+        m_hoverPopup->hide();
+        m_hoverPopup->deleteLater();
+        m_hoverPopup = nullptr;
+    }
     if (m_volumePopup) {
         m_volumePopup->hide();
         m_volumePopup->deleteLater();
@@ -287,103 +508,115 @@ VideoPreview::~VideoPreview() {
     if (window()) window()->removeEventFilter(this);
 }
 
-// ── Frame pipeline ───────────────────────────────────────────────────────
-// GUI thread receives frames from the sink; one conversion runs at a time on
-// the thread pool. Newer frames overwrite the pending slot, so the pipeline
-// converges on the newest frame instead of building a backlog.
+// ── Frame pipeline & scrub pacing ────────────────────────────────────────
+// QVideoWidget renders both CPU and GPU decoded frames via QRhi/D3D11 shaders
+// without CPU QImage readback. onSinkFrame tracks resolution + paces coalesced
+// scrub seeks as each decoded frame arrives.
 
 void VideoPreview::onSinkFrame(const QVideoFrame &frame) {
-    if (m_hardwarePreview) {
-        // HW mode: frames render via QVideoWidget; we only need the size.
-        if (frame.isValid() && frame.size().isValid() && !frame.size().isEmpty() && frame.size() != m_videoResolution) {
-            if (m_videoResolution.isEmpty() || !m_videoResolution.isValid()) {
-                m_videoResolution = frame.size();
-                invalidateLayoutCache();
-                m_overlayDirty = true;
-                updateTopLevelOverlayGeometry();
-                if (m_topLevelOverlay && !m_topLevelOverlay->isVisible()) {
-                    m_topLevelOverlay->show();
-                    m_topLevelOverlay->raise();
-                }
-            }
-        }
-        verifyHardwareDecode(frame);
-        return;
-    }
     if (!frame.isValid()) return;
+    if (!m_hasReceivedFrame) {
+        m_hasReceivedFrame = true;
+        m_lastErrorText.clear();
+        update();
+    }
     const QSize sz = frame.size();
     if (sz.isValid() && !sz.isEmpty() && sz != m_videoResolution) {
         m_videoResolution = sz;
         invalidateLayoutCache();
         m_overlayDirty = true;
-        update();
+        updateVideoWidgetGeometry();
+        updateTopLevelOverlayGeometry();
     }
-    if (m_convertBusy) { m_pendingFrame = frame; m_hasPendingFrame = true; return; }
-    startFrameConversion(frame);
+    verifyHardwareDecode(frame);
+    if (m_scrubCoalescer.isInFlight()) {
+        const qint64 now = m_scrubClock.elapsed();
+        if (auto nextPos = m_scrubCoalescer.onFrameArrived(now)) {
+            dispatchSeek(*nextPos);
+        }
+        armSeekTimer();
+    }
 }
 
-void VideoPreview::startFrameConversion(const QVideoFrame &frame) {
-    const quint64 serial = ++m_frameSerial;
-    m_convertBusy = true;
-    QPointer<VideoPreview> guard(this);
-    QThreadPool::globalInstance()->start(QRunnable::create([guard, frame, serial]() {
-        QImage img = frame.toImage();
-        if (!guard) return;
-        QMetaObject::invokeMethod(guard, [guard, img, serial]() {
-            if (guard) guard->onFrameConverted(img, serial);
-        }, Qt::QueuedConnection);
-    }));
+void VideoPreview::dispatchSeek(qint64 posMs) {
+    if (!m_player) return;
+    m_player->setPosition(posMs);
 }
 
-void VideoPreview::onFrameConverted(const QImage &image, quint64 serial) {
-    m_convertBusy = false;
-
-    // Prefer the newest pending frame; drop stale results.
-    if (m_hasPendingFrame) {
-        QVideoFrame pending = m_pendingFrame;
-        m_hasPendingFrame = false;
-        m_pendingFrame = QVideoFrame();
-        startFrameConversion(pending);
+void VideoPreview::armSeekTimer() {
+    if (!m_seekTimer) return;
+    const qint64 delay = m_scrubCoalescer.nextDelayMs(m_scrubClock.elapsed());
+    if (delay > 0) {
+        m_seekTimer->start(int(delay));
+    } else {
+        m_seekTimer->stop();
     }
+}
 
-    // A newer frame was already shown while this one was converting; drop it.
-    if (serial < m_shownSerial) return;
+void VideoPreview::onSeekTimerTimeout() {
+    const qint64 now = m_scrubClock.elapsed();
+    if (auto nextPos = m_scrubCoalescer.onTimerTick(now)) {
+        dispatchSeek(*nextPos);
+    }
+    armSeekTimer();
+}
 
-    if (image.isNull()) return;
-    m_frameImage = image;
-    m_shownSerial = serial;
-    update();
+void VideoPreview::updateTimeLabel(qint64 posMs, qint64 durMs) {
+    if (!m_timeLabel) return;
+    const qint64 posSec = qMax<qint64>(0, posMs) / 1000;
+    const qint64 durSec = qMax<qint64>(0, durMs) / 1000;
+    if (posSec == m_lastTimeLabelSec && durSec == m_lastTimeLabelDurSec) return;
+    m_lastTimeLabelSec = posSec;
+    m_lastTimeLabelDurSec = durSec;
+    m_timeLabel->setText(TimeFmt::formatClock(posMs) + " / " + TimeFmt::formatClock(durMs));
+}
+
+void VideoPreview::installVideoSurfaceFilters() {
+    if (!m_videoWidget) return;
+    m_videoWidget->installEventFilter(this);
+    m_videoWidget->setMouseTracking(true);
+    const auto children = m_videoWidget->findChildren<QObject *>();
+    for (QObject *child : children) {
+        child->installEventFilter(this);
+        if (auto *w = qobject_cast<QWidget *>(child)) {
+            w->setMouseTracking(true);
+        }
+    }
+}
+
+bool VideoPreview::isVideoSurfaceObject(const QObject *obj) const {
+    if (!obj || !m_videoWidget) return false;
+    for (const QObject *cur = obj; cur; cur = cur->parent()) {
+        if (cur == m_videoWidget) return true;
+        if (cur == this) break;
+    }
+    return false;
 }
 
 // ── Mode switching / media lifecycle ─────────────────────────────────────
 
 void VideoPreview::applyHardwareMode() {
-    if (m_hardwarePreview) {
-        // HW: zero-copy via QVideoWidget + top-level window overlay (GPU, DWM composited)
-        m_player->setVideoSink(nullptr);
-        if (m_videoWidget) {
-            m_videoWidget->setAspectRatioMode(Qt::KeepAspectRatio);
-            m_player->setVideoOutput(m_videoWidget);
-            m_videoWidget->show();
-            m_videoWidget->raise();
+    if (m_player && m_videoWidget) {
+        m_videoWidget->setAspectRatioMode(Qt::KeepAspectRatio);
+        m_player->setVideoOutput(m_videoWidget);
+        if (QVideoSink *sink = m_videoWidget->videoSink()) {
+            connect(sink, &QVideoSink::videoFrameChanged, this, &VideoPreview::onSinkFrame, Qt::UniqueConnection);
         }
-        if (m_topLevelOverlay) {
-            m_topLevelOverlay->show();
-            m_topLevelOverlay->raise();
-        }
-        updateVideoWidgetGeometry();
-        updateTopLevelOverlayGeometry();
-        updateVolumeGeometry();
-    } else {
-        // SW: QVideoSink -> worker thread -> cached QImage -> paintEvent
-        m_player->setVideoOutput(nullptr);
-        m_player->setVideoSink(m_sink);
-        if (m_videoWidget) m_videoWidget->hide();
-        if (m_topLevelOverlay) m_topLevelOverlay->hide();
+        installVideoSurfaceFilters();
     }
-    m_frameImage = QImage();
-    m_pendingFrame = QVideoFrame();
-    m_hasPendingFrame = false;
+    const bool showVideo = isVisible() && !m_currentMediaPath.isEmpty();
+    if (m_videoWidget) {
+        if (showVideo) updateVideoWidgetGeometry();
+        else m_videoWidget->hide();
+    }
+    if (m_topLevelOverlay) {
+        if (showVideo) updateTopLevelOverlayGeometry();
+        else m_topLevelOverlay->hide();
+    }
+    updateVolumeGeometry();
+    if (m_hoverPopup && m_hoverPopup->isVisible()) {
+        updateHoverPopupGeometry(m_hoverNorm);
+    }
     invalidateLayoutCache();
     m_overlayDirty = true;
     update();
@@ -393,57 +626,77 @@ void VideoPreview::applyHardwareMode() {
 
 void VideoPreview::updateVideoWidgetGeometry() {
     if (!m_videoWidget) return;
-    if (!m_hardwarePreview) return;
+    if (!isVisible() || m_currentMediaPath.isEmpty()) {
+        m_videoWidget->hide();
+        if (m_topLevelOverlay) m_topLevelOverlay->hide();
+        return;
+    }
     const QRect vr = fittedVideoRect();
     if (!vr.isValid() || vr.width() <= 0 || vr.height() <= 0) return;
-    m_videoWidget->setGeometry(vr);
+    if (m_videoWidget->geometry() != vr) m_videoWidget->setGeometry(vr);
+    if (!m_videoWidget->isVisible()) {
+        m_videoWidget->show();
+        m_videoWidget->raise();
+    }
     updateTopLevelOverlayGeometry();
 }
 
 void VideoPreview::updateTopLevelOverlayGeometry() {
-    if (!m_topLevelOverlay || !m_hardwarePreview) return;
+    if (!m_topLevelOverlay) return;
+    if (!isVisible() || m_currentMediaPath.isEmpty() || (window() && window()->isMinimized())) {
+        if (m_topLevelOverlay->isVisible()) m_topLevelOverlay->hide();
+        return;
+    }
     const QRect vr = fittedVideoRect();
     if (!vr.isValid() || vr.width() <= 0 || vr.height() <= 0) {
-        // Don't hide - keep overlay visible; geometry updates once video resolution is known
         return;
     }
     const QPoint globalTopLeft = mapToGlobal(vr.topLeft());
-    m_topLevelOverlay->setGeometry(QRect(globalTopLeft, vr.size()));
-    if (isVisible() && m_videoWidget && m_videoWidget->isVisible() && !m_topLevelOverlay->isVisible())
+    const QRect target(globalTopLeft, vr.size());
+    if (m_topLevelOverlay->geometry() != target) {
+        m_topLevelOverlay->setGeometry(target);
+    }
+    if (!m_topLevelOverlay->isVisible()) {
         m_topLevelOverlay->show();
-    m_topLevelOverlay->raise();
-    m_topLevelOverlay->update();
+        m_topLevelOverlay->raise();
+    }
 }
 
 void VideoPreview::requestOverlayUpdate(bool force) {
     Q_UNUSED(force)
     m_overlayDirty = true;
-    if (m_hardwarePreview) {
-        QWidget *target = m_topLevelOverlay;
-        if (!target) return;
-        if (isVisible()) {
-            updateTopLevelOverlayGeometry();
-            if (!target->isVisible()) target->show();
-            target->raise();
-        }
-        target->update();
-        return;
+    if (!m_topLevelOverlay || !isVisible() || m_currentMediaPath.isEmpty()) return;
+    if (!m_topLevelOverlay->isVisible()) {
+        updateTopLevelOverlayGeometry();
     }
-    // SW: subtitles are part of VideoPreview::paintEvent; just repaint.
-    update();
+    if (m_topLevelOverlay->isVisible()) {
+        m_topLevelOverlay->update();
+    }
 }
 
-void VideoPreview::recreatePlayer() {
-    qint64 pos = m_player ? m_player->position() : 0;
-    QMediaPlayer::PlaybackState st = m_player ? m_player->playbackState() : QMediaPlayer::StoppedState;
+void VideoPreview::recreatePlayer(bool preservePosition) {
+    qint64 pos = (preservePosition && m_player) ? m_player->position() : 0;
+    QMediaPlayer::PlaybackState st = (preservePosition && m_player)
+        ? m_player->playbackState()
+        : QMediaPlayer::StoppedState;
     QString src = m_currentMediaPath;
-    // disconnect old
+    if (m_seekTimer) m_seekTimer->stop();
+    m_scrubCoalescer.reset();
+    m_hasReceivedFrame = false;
+    m_lastErrorText.clear();
+    m_lastTimeLabelSec = -1;
+    m_lastTimeLabelDurSec = -1;
+    // disconnect and release old player + audio
     if (m_player) {
         disconnect(m_player, nullptr, this, nullptr);
         m_player->setVideoOutput(nullptr);
-        m_player->setVideoSink(nullptr);
+        m_player->setAudioOutput(nullptr);
         m_player->setSource(QUrl());
         m_player->deleteLater();
+    }
+    if (m_audio) {
+        m_audio->deleteLater();
+        m_audio = nullptr;
     }
     m_player = new QMediaPlayer(this);
     m_audio = new QAudioOutput(this);
@@ -456,13 +709,12 @@ void VideoPreview::recreatePlayer() {
     connect(m_player,  &QMediaPlayer::metaDataChanged, this, &VideoPreview::handleMediaMeta);
     connect(m_player, &QMediaPlayer::errorOccurred, this, &VideoPreview::onPlayerErrorOccurred);
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, &VideoPreview::onPlayerMediaStatusChanged);
-    // HW uses zero-copy QVideoWidget + top-level overlay (GPU), SW uses QVideoSink → QImage
-    if (m_hardwarePreview) {
-        m_player->setVideoSink(nullptr);
-        m_player->setVideoOutput(m_videoWidget);
-    } else {
-        m_player->setVideoOutput(nullptr);
-        m_player->setVideoSink(m_sink);
+    m_player->setVideoOutput(m_videoWidget);
+    if (m_videoWidget) {
+        if (QVideoSink *sink = m_videoWidget->videoSink()) {
+            connect(sink, &QVideoSink::videoFrameChanged, this, &VideoPreview::onSinkFrame, Qt::UniqueConnection);
+        }
+        installVideoSurfaceFilters();
     }
     if (!src.isEmpty()) {
         m_currentMediaPath = src;
@@ -482,11 +734,8 @@ void VideoPreview::handleMediaMeta() {
             invalidateLayoutCache();
             m_overlayDirty = true;
             update();
+            updateVideoWidgetGeometry();
             requestOverlayUpdate(true);
-            if (m_hardwarePreview && m_topLevelOverlay && !m_topLevelOverlay->isVisible()) {
-                m_topLevelOverlay->show();
-                m_topLevelOverlay->raise();
-            }
         }
     }
     if (m_pendingSeekMs >= 0 && m_player->duration() > 0) {
@@ -504,16 +753,16 @@ void VideoPreview::reloadCurrentMedia(bool preservePosition) {
     if (m_currentMediaPath.isEmpty()) return;
     qint64 pos = preservePosition ? m_player->position() : 0;
     bool wasPlaying = preservePosition && m_player->playbackState() == QMediaPlayer::PlayingState;
-    m_frameImage = QImage();
-    m_pendingFrame = QVideoFrame();
-    m_hasPendingFrame = false;
+    m_hasReceivedFrame = false;
+    m_lastErrorText.clear();
     m_videoResolution = QSize();
     invalidateLayoutCache();
     m_overlayDirty = true;
     m_pendingSeekMs = pos;
     m_pendingAutoPlay = wasPlaying;
     m_hardwareErrorNotified = false;
-    recreatePlayer();
+    recreatePlayer(preservePosition);
+    updateVideoWidgetGeometry();
     update();
 }
 
@@ -534,38 +783,49 @@ void VideoPreview::setHardwarePreview(bool enabled) {
 
 void VideoPreview::refreshChrome() {
     // Theme-aware inline fallback styles (mirrors uitheme QSS for resilience).
-    m_slider->setStyleSheet(
-        QStringLiteral("QSlider#yumuProgress::groove:horizontal {height:4px; border-radius:2px; background:%1;}"
-            "QSlider#yumuProgress::sub-page:horizontal {background:%2; border-radius:2px;}"
-            "QSlider#yumuProgress::add-page:horizontal {background:%1; border-radius:2px;}"
-            "QSlider#yumuProgress::handle:horizontal {width:12px; margin:-4px 0; background:%3; border:1px solid %4; border-radius:6px;}")
-            .arg(UiTheme::hex(UiTheme::borderSoft()), UiTheme::hex(UiTheme::accent()),
-                 UiTheme::hex(UiTheme::panelBg()), UiTheme::hex(UiTheme::inputBorder())));
+    // Play / mute: quiet glyph buttons — a soft pill materializes on hover
+    // and deepens on press (feedback lands on pointer-down).
+    const QString btnBase = QStringLiteral(
+        "QPushButton#%1 { background: transparent; border: none; border-radius: 7px; color:%2; }"
+        "QPushButton#%1:hover { background: %3; }"
+        "QPushButton#%1:pressed { background: %4; }");
+    const QString accentTint = UiTheme::accentTint();
+    const QString accentTintStrong = UiTheme::accentTintStrong();
+    m_playBtn->setStyleSheet(btnBase.arg(QStringLiteral("playBtn"),
+                                          UiTheme::hex(UiTheme::text()), accentTint, accentTintStrong));
+    m_muteBtn->setStyleSheet(btnBase.arg(QStringLiteral("muteBtn"),
+                                         UiTheme::hex(UiTheme::text()), accentTint, accentTintStrong));
 
     m_timeLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 12px; background: transparent;")
+        QStringLiteral("color: %1; font-size: 12px; font-family: monospace; background: transparent;")
             .arg(UiTheme::hex(UiTheme::textSecond())));
 
-    // Vertical QSlider semantics: add-page is the filled part below the handle.
-    const QString volFilled = UiTheme::hex(UiTheme::accent());
-    const QString volTrack  = UiTheme::hex(UiTheme::border());
+    // Volume pill (horizontal QSlider): sub-page is the filled part from the
+    // quiet end (left), accent as it gets louder.
+    const QString volTrack = UiTheme::hex(UiTheme::border());
     m_volumeSlider->setStyleSheet(
-        QStringLiteral("QSlider#yumuVolume::groove:vertical {width:4px; border-radius:2px; background:%1;}"
-            "QSlider#yumuVolume::sub-page:vertical {background:%1; border-radius:2px;}"
-            "QSlider#yumuVolume::add-page:vertical {background:%2; border-radius:2px;}"
-            "QSlider#yumuVolume::handle:vertical {height:12px; width:12px; margin:0 -4px; background:%3; border:1px solid %4; border-radius:6px;}")
-            .arg(volTrack, volFilled, UiTheme::hex(UiTheme::panelBg()),
+        QStringLiteral("QSlider#yumuVolume::groove:horizontal {height:4px; border-radius:2px; background:%1;}"
+            "QSlider#yumuVolume::sub-page:horizontal {background:%2; border-radius:2px;}"
+            "QSlider#yumuVolume::add-page:horizontal {background:%1; border-radius:2px;}"
+            "QSlider#yumuVolume::handle:horizontal {width:12px; height:12px; margin:-4px 0; background:%3; border:1px solid %4; border-radius:6px;}")
+            .arg(volTrack, UiTheme::hex(UiTheme::accent()), UiTheme::hex(UiTheme::panelBg()),
                  UiTheme::hex(UiTheme::inputBorder())));
+    // Volume card: popover material over the native video surface.
+    if (m_volumePopup) {
+        m_volumePopup->setStyleSheet(
+            QStringLiteral("QWidget#volumePopup { background: %1; border: 1px solid %2; border-radius: 8px; }")
+                .arg(UiTheme::popoverBg().name(QColor::HexArgb), UiTheme::hairline()));
+    }
+    if (m_volumeReadout) {
+        m_volumeReadout->setStyleSheet(
+            QStringLiteral("color: %1; font-size: 11px; font-family: monospace; background: transparent; border: none;")
+                .arg(UiTheme::hex(UiTheme::textSecond())));
+    }
 
     updateMuteButtonIcon();
-    m_playBtn->setStyleSheet(
-        QStringLiteral("QPushButton#playBtn { background: transparent; border: none; color:%1; font-size:15pt; }"
-                       "QPushButton#playBtn:hover { color:%2; }")
-            .arg(UiTheme::hex(UiTheme::text()), UiTheme::hex(UiTheme::accent())));
-    m_muteBtn->setStyleSheet(
-        QStringLiteral("QPushButton#muteBtn { background: transparent; border: none; color:%1; font-size:11pt; }"
-                       "QPushButton#muteBtn:hover { color:%2; }")
-            .arg(UiTheme::hex(UiTheme::text()), UiTheme::hex(UiTheme::accent())));
+    m_playBtn->setIcon(UiIcon::glyph(m_player && m_player->playbackState() == QMediaPlayer::PlayingState
+                                         ? UiIcon::Glyph::PauseFill : UiIcon::Glyph::PlayFill,
+                                     UiTheme::text()));
 
     m_hoverLabel->setStyleSheet(
         QStringLiteral("background: %1;"
@@ -583,12 +843,13 @@ void VideoPreview::onThemeChanged() { refreshChrome(); update(); requestOverlayU
 void VideoPreview::updateVolumeGeometry() {
     if (!m_volumePopup || !m_muteBtn) return;
     if (!isVisible()) return;
-    static constexpr int kPopW = 36;
-    const int volH = qBound(120, height() - 140, 200);
-    m_volumePopup->setFixedSize(kPopW, volH + 16);
+    // Horizontal pill: slider + % readout, hugging above the mute button.
+    static constexpr int kPopW = 172;
+    static constexpr int kPopH = 36;
+    m_volumePopup->setFixedSize(kPopW, kPopH);
     const QRect btn = m_muteBtn->geometry();
     int x = btn.center().x() - kPopW / 2;
-    int y = btn.top() - 8 - (volH + 16);
+    int y = btn.top() - 8 - kPopH;
     x = qBound(8, x, qMax(8, width() - kPopW - 8));
     y = qMax(8, y);
     QPoint global = mapToGlobal(QPoint(x, y));
@@ -600,6 +861,35 @@ void VideoPreview::updateVolumeGeometry() {
     }
     m_volumePopup->move(global);
     if (!m_volumePopup->isHidden()) m_volumePopup->raise();
+}
+
+void VideoPreview::updateHoverPopupGeometry(qreal norm) {
+    if (!m_hoverPopup || !m_hoverLabel || !m_bar) return;
+    if (!isVisible()) return;
+    const int textLen = m_hoverLabel->text().size();
+    if (!m_hoverPopupCachedSize.isValid() || textLen != m_hoverPopupTextLen) {
+        m_hoverLabel->adjustSize();
+        m_hoverPopupCachedSize = m_hoverPopup->sizeHint();
+        m_hoverPopupTextLen = textLen;
+        if (!m_hoverPopupCachedSize.isValid() || m_hoverPopupCachedSize.isEmpty()) return;
+        m_hoverPopup->resize(m_hoverPopupCachedSize);
+    }
+    const QSize sz = m_hoverPopupCachedSize;
+    const qreal clamped = qBound(0.0, norm, 1.0);
+    const int x = m_bar->x() + int(clamped * m_bar->width());
+    int labelX = x - sz.width() / 2;
+    labelX = qBound(0, labelX, qMax(0, width() - sz.width()));
+    const int labelY = m_bar->y() - sz.height() - 6;
+    QPoint global = mapToGlobal(QPoint(labelX, labelY));
+    if (QScreen *sc = QGuiApplication::screenAt(mapToGlobal(m_bar->geometry().center()))) {
+        const QRect avail = sc->availableGeometry();
+        if (global.x() + sz.width() > avail.right()) global.setX(avail.right() - sz.width());
+        if (global.x() < avail.left()) global.setX(avail.left());
+        if (global.y() < avail.top()) global.setY(avail.top());
+    }
+    if (m_hoverPopup->pos() != global) {
+        m_hoverPopup->move(global);
+    }
 }
 
 void VideoPreview::showVolumeSlider() {
@@ -627,6 +917,21 @@ bool VideoPreview::eventFilter(QObject *obj, QEvent *e) {
             scheduleVolumeHide();
             return false;
         }
+        // Direct manipulation: wheel over the speaker steps volume in 5%
+        // increments without ever opening the pill; the pill refreshes its
+        // own auto-hide timer so the readout stays long enough to read.
+        if (e->type() == QEvent::Wheel) {
+            auto *we = static_cast<QWheelEvent*>(e);
+            const int dy = we->angleDelta().y();
+            if (dy != 0) {
+                const int cur = qRound((m_muted ? 0.0f : m_volume) * 100.0f);
+                m_volumeSlider->setValue(qBound(0, cur + (dy > 0 ? 5 : -5), 100));
+                showVolumeSlider();
+                scheduleVolumeHide();
+            }
+            we->accept();
+            return true;
+        }
     }
     if (obj == m_volumePopup || obj == m_volumeSlider) {
         if (e->type() == QEvent::Enter || e->type() == QEvent::HoverEnter) {
@@ -639,45 +944,77 @@ bool VideoPreview::eventFilter(QObject *obj, QEvent *e) {
             return false;
         }
     }
-    if (obj == m_slider) {
-        auto *me = static_cast<QMouseEvent*>(e);
-        if (e->type() == QEvent::MouseButtonPress && me->button() == Qt::LeftButton) {
-            if (m_player->duration() > 0) {
-                m_sliderScrubbing = true;
-                m_seeking = true;
-                sliderSeekTo(me->position().x());
-            }
-            return true;
-        }
-        if (e->type() == QEvent::MouseMove) {
-            if (m_sliderScrubbing) { sliderSeekTo(me->position().x()); return true; }
-            if (m_hovering && m_player->duration() > 0) {
-                updateHoverTime(me->globalPosition().toPoint() - mapToGlobal(QPoint()));
-                return true;
+    // Forward mouse events from QVideoWidget and its internal native surface child
+    if (obj == m_videoWidget && e->type() == QEvent::ChildAdded) {
+        auto *ce = static_cast<QChildEvent *>(e);
+        if (QObject *child = ce->child()) {
+            child->installEventFilter(this);
+            if (auto *w = qobject_cast<QWidget *>(child)) {
+                w->setMouseTracking(true);
             }
         }
-        if (e->type() == QEvent::MouseButtonRelease && me->button() == Qt::LeftButton && m_sliderScrubbing) {
-            m_sliderScrubbing = false; m_seeking = false; sliderSeekTo(me->position().x()); return true;
+        return false;
+    }
+    if (isVideoSurfaceObject(obj)) {
+        switch (e->type()) {
+        case QEvent::MouseButtonPress: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            handleVideoMousePress(me, mapFromGlobal(me->globalPosition()));
+            return me->isAccepted();
+        }
+        case QEvent::MouseMove: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            handleVideoMouseMove(me, mapFromGlobal(me->globalPosition()));
+            return me->isAccepted();
+        }
+        case QEvent::MouseButtonRelease: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            handleVideoMouseRelease(me, mapFromGlobal(me->globalPosition()));
+            return me->isAccepted();
+        }
+        case QEvent::MouseButtonDblClick: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            handleVideoDoubleClick(me, mapFromGlobal(me->globalPosition()));
+            return me->isAccepted();
+        }
+        case QEvent::Leave:
+            if (m_cursorOverSubtitle) {
+                m_cursorOverSubtitle = false;
+                unsetCursor();
+                m_overlayDirty = true;
+                requestOverlayUpdate(true);
+            }
+            return false;
+        default:
+            break;
         }
     }
-    // Keep top-level overlays aligned when main window moves/resizes
+    // Keep top-level overlays aligned when main window moves/resizes/minimizes
     if (obj == window()) {
-        if (e->type() == QEvent::Move || e->type() == QEvent::Resize || e->type() == QEvent::WindowStateChange) {
-            if (m_hardwarePreview && m_topLevelOverlay) updateTopLevelOverlayGeometry();
+        if (e->type() == QEvent::Move || e->type() == QEvent::Resize
+            || e->type() == QEvent::WindowStateChange || e->type() == QEvent::Show
+            || e->type() == QEvent::Hide) {
+            updateTopLevelOverlayGeometry();
             updateVolumeGeometry();
+            if (m_hoverPopup && m_hoverPopup->isVisible()) updateHoverPopupGeometry(m_hoverNorm);
         }
     }
     return QWidget::eventFilter(obj, e);
 }
 
-void VideoPreview::sliderSeekTo(qreal xInSlider) {
+void VideoPreview::seekToNorm(qreal norm, bool commit) {
     if (m_player->duration() <= 0) return;
-    const int sliderWidth = qMax(1, m_slider->width() - m_slider->style()->pixelMetric(QStyle::PM_SliderThickness));
-    const int value = qBound(0, int(xInSlider * SLIDER_MAX / sliderWidth), SLIDER_MAX);
-    m_hoverPosMs = qint64(value) * m_player->duration() / SLIDER_MAX;
-    m_slider->setValue(value);
-    m_hoverLabel->setText(TimeFmt::formatClock(m_hoverPosMs, true));
-    applyPosition(m_hoverPosMs);
+    m_hoverNorm = qBound(0.0, norm, 1.0);
+    const qint64 posMs = qint64(m_hoverNorm * m_player->duration());
+    m_hoverPosMs = posMs;
+    m_hoverLabel->setText(TimeFmt::formatClock(posMs, true));
+    if (m_hoverPopup && m_hoverPopup->isVisible())
+        updateHoverPopupGeometry(m_hoverNorm);
+    if (commit) {
+        endScrub(posMs);
+    } else {
+        scrubTo(posMs);
+    }
 }
 
 bool VideoPreview::applySnap(qreal &nx, qreal &ny) {
@@ -700,18 +1037,23 @@ bool VideoPreview::applySnap(qreal &nx, qreal &ny) {
 
 void VideoPreview::loadMedia(const QString &path) {
     m_currentMediaPath = path;
+    if (m_seekTimer) m_seekTimer->stop();
+    m_scrubCoalescer.reset();
+    m_wasPlayingBeforeScrub = false;
+    m_seeking = false;
     m_pendingSeekMs = -1; m_pendingAutoPlay = false; m_hardwareErrorNotified = false;
+    m_hasReceivedFrame = false;
+    m_lastErrorText.clear();
+    m_lastTimeLabelSec = -1;
+    m_lastTimeLabelDurSec = -1;
     m_videoResolution = QSize();
-    m_frameImage = QImage();
-    m_pendingFrame = QVideoFrame();
-    m_hasPendingFrame = false;
-    m_frameSerial = 0;
-    m_shownSerial = 0;
     m_lastSubtitleKey = -2;
     invalidateLayoutCache();
     m_overlayDirty = true;
     m_player->setSource(QUrl::fromLocalFile(path));
     m_player->pause();
+    updateVideoWidgetGeometry();
+    update();
 }
 
 void VideoPreview::setSafeFrame(int preset) {
@@ -733,11 +1075,6 @@ void VideoPreview::setModel(SubtitleModel *model) {
         m_subtitleStyle = m_model->style(); m_hasSubtitleStyle = true;
         connect(m_model, &SubtitleModel::entriesChanged, this, [this] {
             noteEntriesChanged();
-            if (m_hardwarePreview && m_topLevelOverlay && isVisible()) {
-                if (!m_topLevelOverlay->isVisible()) m_topLevelOverlay->show();
-                m_topLevelOverlay->raise();
-                updateTopLevelOverlayGeometry();
-            }
         });
     }
     invalidateLayoutCache(); m_overlayDirty = true; update();
@@ -746,6 +1083,7 @@ void VideoPreview::setModel(SubtitleModel *model) {
 void VideoPreview::noteEntriesChanged() {
     m_entriesSorted = -1;   // revalidate on next lookup
     m_lastSubtitleKey = -2;
+    refreshCueTicks();
     invalidateLayoutCache();
     m_overlayDirty = true;
     update();
@@ -753,8 +1091,13 @@ void VideoPreview::noteEntriesChanged() {
 }
 
 QRect VideoPreview::displayRect() const {
-    const int bottom = m_slider ? qMax(0, height() - m_slider->geometry().top() - 2) : 0;
-    return QRect(0, 0, width(), qMax(10, height() - bottom));
+    int controlsTop = height();
+    if (m_playBtn && m_playBtn->geometry().top() > 0)
+        controlsTop = qMin(controlsTop, m_playBtn->geometry().top());
+    if (m_bar && m_bar->geometry().top() > 0)
+        controlsTop = qMin(controlsTop, m_bar->geometry().top());
+    const int dispH = (controlsTop < height()) ? qMax(10, controlsTop - 4) : height();
+    return QRect(0, 0, width(), dispH);
 }
 
 QRect VideoPreview::fittedVideoRect() const {
@@ -984,9 +1327,77 @@ const QImage &VideoPreview::ensureOverlayImage(const QRect &videoRect) {
 void VideoPreview::renderHardwareOverlay(QPainter &p) {
     const QRect video = fittedVideoRect();
     if (video.isEmpty()) return;
+    const QImage &overlay = ensureOverlayImage(video);
+    p.drawImage(0, 0, overlay);
+    paintPlaybackFlash(p, QRectF(0, 0, video.width(), video.height()));
+    if (!m_currentMediaPath.isEmpty() && m_videoResolution.isValid()) {
+        p.setRenderHint(QPainter::Antialiasing, false);
+        QFont f = p.font(); f.setPointSizeF(7); p.setFont(f);
+        QRect badgeRect(video.width() - 42, 4, 38, 14);
+        p.setBrush(QColor(0, 0, 0, 90));
+        p.setPen(QColor(255, 255, 255, 30));
+        p.drawRoundedRect(badgeRect, 3, 3);
+        p.setPen(QColor(255, 255, 255, 180));
+        p.drawText(badgeRect, Qt::AlignCenter,
+                   m_hardwarePreview ? QStringLiteral("GPU") : QStringLiteral("CPU"));
+    }
+}
+
+// ── Scrubber cues & play flash ───────────────────────────────────────────
+
+void VideoPreview::refreshCueTicks() {
+    m_cueTicks = PlaybackCues::cueTickNorms(m_model, m_player ? m_player->duration() : 0);
+    if (m_bar) m_bar->setCues(m_cueTicks);
+}
+
+void VideoPreview::startPlaybackFlash(bool nowPlaying) {
+    if (!m_player || m_player->source().isEmpty()) return;
+    // Show the state the next tap yields: pausing flashes Play, resuming
+    // flashes Pause. Causality in one frame (icon + centre glyph together).
+    m_flash = nowPlaying ? PlaybackFlash::Pause : PlaybackFlash::Play;
+    m_flashStartMs = QDateTime::currentMSecsSinceEpoch();
+    if (!m_flashTimer) {
+        m_flashTimer = new QTimer(this);
+        m_flashTimer->setInterval(16);
+        connect(m_flashTimer, &QTimer::timeout, this, [this] {
+            if (m_flash == PlaybackFlash::None) return;
+            if (QDateTime::currentMSecsSinceEpoch() - m_flashStartMs > 420) {
+                m_flashTimer->stop();
+                m_flash = PlaybackFlash::None;
+            }
+            // Repaint only. The flash is drawn fresh on top of the cached
+            // overlay every frame — do not dirty the subtitle cache here.
+            if (m_topLevelOverlay && m_topLevelOverlay->isVisible())
+                m_topLevelOverlay->update();
+            else
+                update();
+        });
+    }
+    m_flashTimer->start();
+}
+
+// A translucent rounded chip at the video centre with the play/pause glyph,
+// easing out over ~420 ms. Painted in widget coordinates (SW) or translated
+// overlay coordinates (HW); never cached into the subtitle overlay image.
+void VideoPreview::paintPlaybackFlash(QPainter &p, const QRectF &videoRect) const {
+    if (m_flash == PlaybackFlash::None || videoRect.isEmpty()) return;
+    const qreal t = qreal(QDateTime::currentMSecsSinceEpoch() - m_flashStartMs) / 420.0;
+    if (t < 0.0 || t >= 1.0) return;
+    const qreal a   = (1.0 - t) * (1.0 - t);      // ease-out fade
+    const qreal pop = 1.0 + 0.18 * (1.0 - t);     // slight settle-down scale
+    const QPointF c = videoRect.center();
+    const qreal side = qMin(videoRect.width(), videoRect.height()) * 0.16 + 20.0;
+    const qreal chipW = side * pop;
     p.save();
-    p.translate(-video.left(), -video.top());
-    paintOverlayContent(p);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, int(140 * a)));
+    p.drawRoundedRect(QRectF(c.x() - chipW / 2, c.y() - chipW / 2, chipW, chipW), 22, 22);
+    p.translate(c.x() - 17 * pop, c.y() - 17 * pop);
+    p.scale(34.0 * pop / 24.0, 34.0 * pop / 24.0);
+    p.setPen(QPen(QColor(255, 255, 255, int(235 * a)), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    UiIcon::paintGlyph(p, m_flash == PlaybackFlash::Play ? UiIcon::Glyph::PlayFill
+                                                         : UiIcon::Glyph::PauseFill);
     p.restore();
 }
 
@@ -994,54 +1405,27 @@ void VideoPreview::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.fillRect(rect(), UiTheme::windowBg());
     const QRect display = displayRect();
-    const QRect video = fittedVideoRect();
     p.fillRect(display, UiTheme::panelHover());
 
-    if (m_hardwarePreview) {
-        // HW zero-copy: video rendered by QVideoWidget (D3D surface), subtitles
-        // by top-level window overlay (DWM composited above native surface).
-        if (m_player->source().isEmpty()) { p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("No video loaded")); }
-        else if (!m_videoWidget || !m_videoWidget->isVisible()) { p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("GPU 解碼中…")); p.setPen(UiTheme::textSecond()); QFont f = p.font(); f.setPointSizeF(8); p.setFont(f); p.drawText(display.adjusted(0, 20, 0, 20), Qt::AlignCenter, hardwareStatusText()); }
-        if (!m_currentMediaPath.isEmpty() && m_videoResolution.isValid()) {
-            p.setRenderHint(QPainter::Antialiasing, false);
-            QFont f = p.font(); f.setPointSizeF(7); p.setFont(f);
-            QRect badgeRect(display.right() - 42, display.top() + 4, 38, 14);
-            p.setBrush(QColor(0, 0, 0, 90)); p.setPen(QColor(255, 255, 255, 30)); p.drawRoundedRect(badgeRect, 3, 3);
-            p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("GPU"));
+    // Video renders via QVideoWidget (QRhi/D3D11) and subtitles via
+    // TopLevelSubtitleOverlay for both CPU and GPU decode modes.
+    if (m_player->source().isEmpty()) {
+        p.setPen(UiTheme::textMuted());
+        p.drawText(display, Qt::AlignCenter, tr("No video loaded"));
+    } else if (!m_lastErrorText.isEmpty() && !m_hasReceivedFrame) {
+        p.setPen(UiTheme::textMuted());
+        p.drawText(display.adjusted(16, 16, -16, -16),
+                   Qt::AlignCenter | Qt::TextWordWrap, m_lastErrorText);
+    } else if (!m_videoWidget || !m_videoWidget->isVisible()) {
+        p.setPen(UiTheme::textMuted());
+        p.drawText(display, Qt::AlignCenter,
+                   m_hardwarePreview ? tr("GPU 解碼中…") : tr("正在載入影片…"));
+        if (m_hardwarePreview) {
+            p.setPen(UiTheme::textSecond());
+            QFont f = p.font(); f.setPointSizeF(8); p.setFont(f);
+            p.drawText(display.adjusted(0, 20, 0, 20), Qt::AlignCenter, hardwareStatusText());
         }
-        return;
     }
-
-    if (!m_frameImage.isNull()) {
-        if (m_frameImage.size() == video.size()) {
-            p.drawImage(video.topLeft(), m_frameImage);
-        } else if (m_frameImage.width() < video.width()) {
-            // Upscaling: smooth it.
-            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.drawImage(video, m_frameImage);
-            p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        } else {
-            p.drawImage(video, m_frameImage);
-        }
-    } else if (m_player->source().isEmpty()) {
-        p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("No video loaded"));
-    } else {
-        p.setPen(UiTheme::textMuted()); p.drawText(display, Qt::AlignCenter, tr("正在載入影片…"));
-    }
-
-    // Cached overlay blit: subtitles + safe frame cost two blits per frame,
-    // regardless of text length or outline complexity.
-    const QImage &overlay = ensureOverlayImage(video);
-    p.drawImage(video.topLeft(), overlay);
-
-    if (!m_currentMediaPath.isEmpty() && m_videoResolution.isValid()) {
-        p.setRenderHint(QPainter::Antialiasing, false);
-        QFont f = p.font(); f.setPointSizeF(7); p.setFont(f);
-        QRect badgeRect(display.right() - 42, display.top() + 4, 38, 14);
-        p.setBrush(QColor(0, 0, 0, 90)); p.setPen(QColor(255, 255, 255, 30)); p.drawRoundedRect(badgeRect, 3, 3);
-        p.setPen(QColor(255, 255, 255, 180)); p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("CPU"));
-    }
-    p.setRenderHint(QPainter::Antialiasing, false);
 }
 
 void VideoPreview::resizeEvent(QResizeEvent *e) {
@@ -1051,6 +1435,7 @@ void VideoPreview::resizeEvent(QResizeEvent *e) {
     updateVideoWidgetGeometry();
     updateTopLevelOverlayGeometry();
     updateVolumeGeometry();
+    if (m_hoverPopup && m_hoverPopup->isVisible()) updateHoverPopupGeometry(m_hoverNorm);
     update();
     requestOverlayUpdate(true);
 }
@@ -1058,6 +1443,7 @@ void VideoPreview::moveEvent(QMoveEvent *e) {
     QWidget::moveEvent(e);
     updateTopLevelOverlayGeometry();
     updateVolumeGeometry();
+    if (m_hoverPopup && m_hoverPopup->isVisible()) updateHoverPopupGeometry(m_hoverNorm);
 }
 void VideoPreview::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
@@ -1070,21 +1456,84 @@ void VideoPreview::showEvent(QShowEvent *e) {
         updateTopLevelOverlayGeometry();
         updateVolumeGeometry();
         requestOverlayUpdate(true);
-        if (m_hardwarePreview && m_topLevelOverlay) {
-            m_topLevelOverlay->show();
-            m_topLevelOverlay->raise();
-            m_topLevelOverlay->update();
-        }
     });
 }
 void VideoPreview::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     if (m_topLevelOverlay) m_topLevelOverlay->hide();
     if (m_volumePopup) m_volumePopup->hide();
+    if (m_hoverPopup) m_hoverPopup->hide();
     if (window()) window()->removeEventFilter(this);
 }
 
-// ── Playback position ─────────────────────────────────────────────────────
+// ── Playback position & coalesced scrubbing ──────────────────────────────
+
+void VideoPreview::beginScrub() {
+    if (!m_player || m_player->duration() <= 0) return;
+    m_seeking = true;
+    m_wasPlayingBeforeScrub = (m_player->playbackState() == QMediaPlayer::PlayingState);
+    if (m_wasPlayingBeforeScrub) {
+        m_suppressPlaybackFlash = true;
+        m_player->pause();
+        m_suppressPlaybackFlash = false;
+    }
+    m_scrubCoalescer.begin();
+}
+
+void VideoPreview::scrubTo(qint64 posMs) {
+    if (!m_player || m_player->duration() <= 0) return;
+    const qint64 dur = m_player->duration();
+    const qint64 pos = qBound<qint64>(0, posMs, dur);
+    if (m_bar && !m_bar->isScrubbing()) {
+        m_bar->setValue(qreal(pos) / qreal(dur));
+    }
+    updateTimeLabel(pos, dur);
+    emit positionChanged(pos);
+
+    const int idx = subtitleIndexAt(pos);
+    const qint64 key = (idx >= 0 && m_model) ? m_model->entryAt(idx).startMs : -1;
+    if (key != m_lastSubtitleKey) {
+        m_lastSubtitleKey = key;
+        invalidateLayoutCache();
+        requestOverlayUpdate(true);
+    }
+
+    const qint64 now = m_scrubClock.elapsed();
+    if (auto target = m_scrubCoalescer.request(pos, now)) {
+        dispatchSeek(*target);
+    }
+    armSeekTimer();
+}
+
+void VideoPreview::endScrub(qint64 posMs) {
+    if (m_seekTimer) m_seekTimer->stop();
+    m_seeking = false;
+    if (m_player && m_player->duration() > 0) {
+        const qint64 dur = m_player->duration();
+        const qint64 pos = qBound<qint64>(0, posMs, dur);
+        if (auto finalTarget = m_scrubCoalescer.end(pos)) {
+            dispatchSeek(*finalTarget);
+        }
+        if (m_bar) m_bar->setValue(qreal(pos) / qreal(dur));
+        updateTimeLabel(pos, dur);
+        emit positionChanged(pos);
+        const int idx = subtitleIndexAt(pos);
+        const qint64 key = (idx >= 0 && m_model) ? m_model->entryAt(idx).startMs : -1;
+        if (key != m_lastSubtitleKey) {
+            m_lastSubtitleKey = key;
+            invalidateLayoutCache();
+            requestOverlayUpdate(true);
+        }
+    } else {
+        m_scrubCoalescer.reset();
+    }
+    if (m_wasPlayingBeforeScrub) {
+        m_wasPlayingBeforeScrub = false;
+        m_suppressPlaybackFlash = true;
+        if (m_player) m_player->play();
+        m_suppressPlaybackFlash = false;
+    }
+}
 
 void VideoPreview::applyPosition(qint64 posMs) {
     if (m_player->duration() <= 0) {
@@ -1093,24 +1542,33 @@ void VideoPreview::applyPosition(qint64 posMs) {
         m_pendingSeekMs = qMax<qint64>(0, posMs);
         return;
     }
-    const qint64 pos = qBound<qint64>(0, posMs, m_player->duration());
+    const qint64 dur = m_player->duration();
+    const qint64 pos = qBound<qint64>(0, posMs, dur);
     m_pendingSeekMs = -1;
+    if (m_seekTimer) m_seekTimer->stop();
+    m_scrubCoalescer.reset(pos);
     m_player->setPosition(pos);
-    if (!m_seeking) m_slider->setValue(int(pos * SLIDER_MAX / m_player->duration()));
-    m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_player->duration()));
-    invalidateLayoutCache();
-    m_overlayDirty = true;
+    if (!m_seeking) m_bar->setValue(qreal(pos) / qreal(dur));
+    updateTimeLabel(pos, dur);
     emit positionChanged(pos);
-    update();
-    requestOverlayUpdate(true);
+
+    const int idx = subtitleIndexAt(pos);
+    const qint64 key = (idx >= 0 && m_model) ? m_model->entryAt(idx).startMs : -1;
+    if (key != m_lastSubtitleKey) {
+        m_lastSubtitleKey = key;
+        invalidateLayoutCache();
+        requestOverlayUpdate(true);
+    }
 }
 
 void VideoPreview::seekTo(qint64 posMs) { applyPosition(posMs); }
 
+void VideoPreview::togglePlayPause() { onPlayPause(); }
+
 void VideoPreview::retranslateUi()
 {
-    if (m_playBtn) m_playBtn->setToolTip(tr("播放 / 暫停 (Space)"));
-    if (m_muteBtn) m_muteBtn->setToolTip(tr("靜音 / 取消靜音"));
+    if (m_playBtn) { m_playBtn->setToolTip(tr("播放 / 暫停 (Space)")); m_playBtn->setAccessibleName(tr("播放 / 暫停 (Space)")); }
+    if (m_muteBtn) { m_muteBtn->setToolTip(tr("靜音 / 取消靜音")); m_muteBtn->setAccessibleName(tr("靜音 / 取消靜音")); }
     if (m_volumeSlider) m_volumeSlider->setToolTip(tr("音量"));
 }
 
@@ -1119,48 +1577,82 @@ void VideoPreview::onPlayPause() {
     else m_player->play();
 }
 
-void VideoPreview::onSliderMoved(int value) {
+void VideoPreview::onScrubMoved(qreal norm) {
     if (m_player->duration() <= 0) return;
-    qint64 pos = qint64(value) * m_player->duration() / SLIDER_MAX;
-    m_hoverPosMs = pos; m_hoverLabel->setText(TimeFmt::formatClock(pos, true)); applyPosition(pos);
+    seekToNorm(norm, false);
 }
 
-void VideoPreview::onSliderPressed() { m_seeking = true; }
-void VideoPreview::onSliderReleased() { m_seeking = false; applyPosition(m_hoverPosMs); }
+void VideoPreview::onScrubCommitted(qreal norm) {
+    seekToNorm(norm, true);
+}
+
+void VideoPreview::onScrubHover(qreal norm, bool on) {
+    if (on && m_player->duration() > 0) {
+        m_hovering = true;
+        m_hoverNorm = qBound(0.0, norm, 1.0);
+        m_hoverPosMs = qint64(m_hoverNorm * m_player->duration());
+        m_hoverLabel->setText(TimeFmt::formatClock(m_hoverPosMs, true));
+        updateHoverPopupGeometry(m_hoverNorm);
+        if (m_hoverPopup) {
+            m_hoverPopup->show();
+            m_hoverPopup->raise();
+        }
+    } else if (!m_bar->isScrubbing()) {
+        m_hovering = false;
+        if (m_hoverPopup) m_hoverPopup->hide();
+    }
+}
 
 void VideoPreview::onPositionChanged(qint64 pos) {
+    if (m_seeking || m_scrubCoalescer.isActive()) return;
+
     const int idx = subtitleIndexAt(pos);
     const qint64 key = (idx >= 0 && m_model) ? m_model->entryAt(idx).startMs : -1;
     const bool keyChanged = (key != m_lastSubtitleKey);
 
     // Playback ticks arrive at the source frame rate; forward them all.
     // Subtitle lookup is O(log n), so per-tick cost stays low.
-    if (!m_seeking && m_player->duration() > 0) {
-        m_slider->setValue(int(pos * SLIDER_MAX / m_player->duration()));
+    if (m_player->duration() > 0) {
+        m_bar->setValue(qreal(pos) / qreal(m_player->duration()));
     }
-    m_timeLabel->setText(TimeFmt::formatClock(pos) + " / " + TimeFmt::formatClock(m_player->duration()));
-    if (!m_seeking) emit positionChanged(pos);
+    updateTimeLabel(pos, m_player->duration());
+    emit positionChanged(pos);
 
     if (keyChanged) {
         m_lastSubtitleKey = key;
         invalidateLayoutCache();
-        m_overlayDirty = true;
-        update();
         requestOverlayUpdate(true);
     }
 }
 
-void VideoPreview::onDurationChanged(qint64 dur) { emit durationChanged(dur); }
+void VideoPreview::onDurationChanged(qint64 dur) {
+    // Duration arriving (or switching media) is the cue ticks' ruler —
+    // rebuild once; entriesChanged covers the other input.
+    m_lastTimeLabelDurSec = -1;
+    refreshCueTicks();
+    emit durationChanged(dur);
+}
 
 void VideoPreview::onPlayerStateChanged(QMediaPlayer::PlaybackState state) {
-    m_playBtn->setText(state == QMediaPlayer::PlayingState
-        ? QString::fromUtf8("\xe2\x8f\xb8") : QString::fromUtf8("\xe2\x96\xb6"));
+    const bool playing = state == QMediaPlayer::PlayingState;
+    if (m_playBtn) {
+        m_playBtn->setIcon(UiIcon::glyph(playing ? UiIcon::Glyph::PauseFill
+                                                 : UiIcon::Glyph::PlayFill,
+                                         UiTheme::text()));
+    }
+    // Centre-of-video tap confirmation, one frame with the icon swap.
+    if (!m_suppressPlaybackFlash) startPlaybackFlash(playing);
 }
 
 void VideoPreview::updateMuteButtonIcon() {
     if (!m_muteBtn) return;
-    m_muteBtn->setText(m_muted
-        ? QString::fromUtf8("\xf0\x9f\x94\x87") : QString::fromUtf8("\xf0\x9f\x94\x8a"));
+    // Volume level flows straight into the glyph — the cause is always visible.
+    const UiIcon::Glyph g = (m_muted || m_volume <= 0.01f) ? UiIcon::Glyph::VolumeMuted
+                          : (m_volume < 0.5f ? UiIcon::Glyph::VolumeLow
+                                             : UiIcon::Glyph::VolumeHigh);
+    m_muteBtn->setIcon(UiIcon::glyph(g, UiTheme::text()));
+    if (m_volumeReadout)
+        m_volumeReadout->setText(QStringLiteral("%1%").arg(qRound((m_muted ? 0.0f : m_volume) * 100.0f)));
 }
 
 void VideoPreview::onVolumeSliderChanged(int value) {
@@ -1171,8 +1663,9 @@ void VideoPreview::onVolumeSliderChanged(int value) {
         m_muted = false;
         m_audio->setMuted(false);
         m_audio->setVolume(v);
-        updateMuteButtonIcon();
     }
+    // Keep the level glyph + % readout in step with every change.
+    updateMuteButtonIcon();
     AppConfig::instance().preview.volume = v;
     AppConfig::instance().preview.muted = m_muted;
     AppConfig::instance().save();
@@ -1233,7 +1726,7 @@ void VideoPreview::onPlayerErrorOccurred(QMediaPlayer::Error error, const QStrin
     if (m_hardwarePreview && !m_hardwareErrorNotified) {
         const QString lower = errorString.toLower();
         bool isHwIssue = lower.contains("hardware") || lower.contains("d3d11") || lower.contains("dxva") || lower.contains("cuda") || lower.contains("hwaccel") || lower.contains("codec");
-        if (isHwIssue || m_frameImage.isNull()) {
+        if (isHwIssue || !m_hasReceivedFrame) {
             m_hardwareErrorNotified = true;
             qWarning() << "[VideoPreview] hardware decode error:" << errorString << " -> fallback to SW";
             emit hardwareDecodeFailed(errorString);
@@ -1243,8 +1736,11 @@ void VideoPreview::onPlayerErrorOccurred(QMediaPlayer::Error error, const QStrin
             applyHardwareDecodePreference();
             reloadCurrentMedia(true);
             applyHardwareMode();
+            return;
         }
     }
+    m_lastErrorText = errorString;
+    update();
 }
 
 void VideoPreview::onPlayerMediaStatusChanged(QMediaPlayer::MediaStatus status) {
@@ -1262,14 +1758,19 @@ void VideoPreview::enterEvent(QEnterEvent *e) { m_hovering = true; QWidget::ente
 void VideoPreview::leaveEvent(QEvent *e) { m_hovering = false; m_cursorOverSubtitle = false; m_overlayDirty = true; scheduleVolumeHide(); unsetCursor(); update(); requestOverlayUpdate(true); QWidget::leaveEvent(e); }
 
 void VideoPreview::mousePressEvent(QMouseEvent *e) {
+    handleVideoMousePress(e, e->position());
+    if (!e->isAccepted()) QWidget::mousePressEvent(e);
+}
+
+void VideoPreview::handleVideoMousePress(QMouseEvent *e, const QPointF &localPos) {
     if (e->button() == Qt::LeftButton) {
         const BlockLayout bl = cachedBlockLayout();
-        if (bl.valid && bl.bounds.adjusted(-10, -10, 10, 10).contains(e->position())) {
+        if (bl.valid && bl.bounds.adjusted(-10, -10, 10, 10).contains(localPos)) {
             const QRectF video = fittedVideoRect();
             if (video.width() > 1 && video.height() > 1) {
                 m_draggingSubtitle = true;
                 const QPointF centre = bl.centre();
-                const QPointF cursorNorm((e->position().x() - video.left()) / video.width(), (e->position().y() - video.top()) / video.height());
+                const QPointF cursorNorm((localPos.x() - video.left()) / video.width(), (localPos.y() - video.top()) / video.height());
                 const QPointF centreNorm((centre.x() - video.left()) / video.width(), (centre.y() - video.top()) / video.height());
                 m_dragGrabNorm = centreNorm - cursorNorm;
                 if (m_subtitleStyle.posY < 0.0) {
@@ -1277,56 +1778,99 @@ void VideoPreview::mousePressEvent(QMouseEvent *e) {
                     m_subtitleStyle.posY = qBound(0.02, centreNorm.y(), 0.98);
                     if (m_model) { m_model->style().posX = m_subtitleStyle.posX; m_model->style().posY = m_subtitleStyle.posY; }
                 }
-                setCursor(Qt::ClosedHandCursor); m_overlayDirty = true; update(); requestOverlayUpdate(true); e->accept(); return;
+                setCursor(Qt::ClosedHandCursor); m_overlayDirty = true; requestOverlayUpdate(true); e->accept(); return;
             }
         }
+        // Tap-to-toggle: the most direct gesture in a player. Commit on
+        // release-without-drag; a short press history lets a double-click
+        // revert cleanly in mouseDoubleClickEvent.
+        if (displayRect().contains(localPos.toPoint())) {
+            m_videoTapPending = true;
+            m_videoTapStart = localPos;
+            e->accept();
+            return;
+        }
     }
-    QWidget::mousePressEvent(e);
 }
 
 void VideoPreview::mouseMoveEvent(QMouseEvent *e) {
+    handleVideoMouseMove(e, e->position());
+    if (!e->isAccepted()) QWidget::mouseMoveEvent(e);
+}
+
+void VideoPreview::handleVideoMouseMove(QMouseEvent *e, const QPointF &localPos) {
     if (m_draggingSubtitle) {
         const QRectF video = fittedVideoRect();
         if (video.width() > 1 && video.height() > 1) {
-            const QPointF cursorNorm(qBound(0.0, (e->position().x() - video.left()) / video.width(), 1.0), qBound(0.0, (e->position().y() - video.top()) / video.height(), 1.0));
+            const QPointF cursorNorm(qBound(0.0, (localPos.x() - video.left()) / video.width(), 1.0), qBound(0.0, (localPos.y() - video.top()) / video.height(), 1.0));
             qreal nx = cursorNorm.x() + m_dragGrabNorm.x(); qreal ny = cursorNorm.y() + m_dragGrabNorm.y();
             applySnap(nx, ny);
             m_subtitleStyle.posX = qBound(0.02, nx, 0.98); m_subtitleStyle.posY = qBound(0.02, ny, 0.98);
             if (m_model) { m_model->style().posX = m_subtitleStyle.posX; m_model->style().posY = m_subtitleStyle.posY; }
-            invalidateLayoutCache(); m_overlayDirty = true; update(); requestOverlayUpdate(true); e->accept(); return;
+            invalidateLayoutCache(); m_overlayDirty = true; requestOverlayUpdate(true); e->accept(); return;
         }
     }
     const BlockLayout bl = cachedBlockLayout();
-    const bool over = bl.valid && bl.bounds.adjusted(-6, -6, 6, 6).contains(e->position());
-    if (over != m_cursorOverSubtitle) { m_cursorOverSubtitle = over; setCursor(over ? Qt::OpenHandCursor : Qt::ArrowCursor); m_overlayDirty = true; update(); requestOverlayUpdate(true); }
-    QWidget::mouseMoveEvent(e);
+    const bool over = bl.valid && bl.bounds.adjusted(-6, -6, 6, 6).contains(localPos);
+    if (over != m_cursorOverSubtitle) { m_cursorOverSubtitle = over; setCursor(over ? Qt::OpenHandCursor : Qt::ArrowCursor); m_overlayDirty = true; requestOverlayUpdate(true); }
+    // Dragged away from a pending tap: cancel, don't toggle (drag-away means
+    // "no" — the pointer must be free to bail at any instant).
+    if (m_videoTapPending && (localPos - m_videoTapStart).manhattanLength() > 6)
+        m_videoTapPending = false;
 }
 
 void VideoPreview::mouseReleaseEvent(QMouseEvent *e) {
+    handleVideoMouseRelease(e, e->position());
+    if (!e->isAccepted()) QWidget::mouseReleaseEvent(e);
+}
+
+void VideoPreview::handleVideoMouseRelease(QMouseEvent *e, const QPointF &localPos) {
     if (m_draggingSubtitle && e->button() == Qt::LeftButton) {
         m_draggingSubtitle = false; m_snapX = false; m_snapY = false;
         m_lastDragEndMs = QDateTime::currentMSecsSinceEpoch();
         setCursor(m_cursorOverSubtitle ? Qt::OpenHandCursor : Qt::ArrowCursor);
         m_overlayDirty = true;
-        emit subtitlePositionEdited(); e->accept(); update(); requestOverlayUpdate(true); return;
+        emit subtitlePositionEdited(); e->accept(); requestOverlayUpdate(true); return;
     }
-    QWidget::mouseReleaseEvent(e);
+    if (m_videoTapPending && e->button() == Qt::LeftButton) {
+        m_videoTapPending = false;
+        if ((localPos - m_videoTapStart).manhattanLength() <= 6
+            && displayRect().contains(localPos.toPoint())) {
+            m_lastVideoToggleMs = QDateTime::currentMSecsSinceEpoch();
+            onPlayPause();          // icon + centre flash confirm in the same frame
+        }
+        e->accept();
+        return;
+    }
 }
 
 void VideoPreview::mouseDoubleClickEvent(QMouseEvent *e) {
+    handleVideoDoubleClick(e, e->position());
+}
+
+void VideoPreview::handleVideoDoubleClick(QMouseEvent *e, const QPointF &localPos) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (now - m_lastDragEndMs < 600) { e->accept(); return; }
     const BlockLayout bl = cachedBlockLayout();
-    if (bl.valid && bl.bounds.adjusted(-6, -6, 6, 6).contains(e->position())) {
+    if (bl.valid && bl.bounds.adjusted(-6, -6, 6, 6).contains(localPos)) {
         m_subtitleStyle.posX = 0.5; m_subtitleStyle.posY = -1.0;
         if (m_model) { m_model->style().posX = 0.5; m_model->style().posY = -1.0; }
-        invalidateLayoutCache(); m_overlayDirty = true; emit subtitlePositionEdited(); update(); requestOverlayUpdate(true); e->accept(); return;
+        invalidateLayoutCache(); m_overlayDirty = true; emit subtitlePositionEdited(); requestOverlayUpdate(true); e->accept(); return;
     }
-    QWidget::mouseDoubleClickEvent(e);
+    // A double-click arrives after the first tap already toggled. Mute the
+    // second tap and revert the first — two instant state swaps, net zero,
+    // no artificial 250 ms delay charged to every plain click.
+    if (m_lastVideoToggleMs > 0 && now - m_lastVideoToggleMs < 450) {
+        m_videoTapPending = false;
+        m_lastVideoToggleMs = 0;
+        onPlayPause();
+    }
+    e->accept();
 }
 
 void VideoPreview::wheelEvent(QWheelEvent *e) {
-    if (m_slider->geometry().contains(e->position().toPoint())) {
+    // ±10% per notch over the bar (hit zone padded vertically a little).
+    if (m_bar->geometry().adjusted(0, -8, 0, 8).contains(e->position().toPoint())) {
         if (m_player->duration() <= 0) { e->accept(); return; }
         int delta = e->angleDelta().y(); int step = (delta > 0) ? 100 : -100;
         const qint64 pos = m_player->position();
@@ -1335,14 +1879,4 @@ void VideoPreview::wheelEvent(QWheelEvent *e) {
     QWidget::wheelEvent(e);
 }
 
-void VideoPreview::updateHoverTime(const QPoint &pos) {
-    if (!m_hovering || m_player->duration() <= 0) return;
-    int sliderWidth = m_slider->width() - m_slider->style()->pixelMetric(QStyle::PM_SliderThickness);
-    int x = pos.x() - m_slider->geometry().left();
-    int value = qBound(0, x * SLIDER_MAX / qMax(1, sliderWidth), SLIDER_MAX);
-    qint64 posMs = qint64(value) * m_player->duration() / SLIDER_MAX;
-    m_hoverPosMs = posMs; m_hoverLabel->setText(TimeFmt::formatClock(posMs, true));
-    int labelX = m_slider->geometry().left() + x - m_hoverLabel->width() / 2;
-    labelX = qBound(0, labelX, width() - m_hoverLabel->width());
-    m_hoverLabel->move(labelX, m_slider->geometry().top() - 30); m_hoverLabel->show();
-}
+// (updateHoverTime superseded by the ScrubberBar hover hooks → onScrubHover.)

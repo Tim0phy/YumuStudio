@@ -36,6 +36,13 @@ signals:
     void styleChanged(const SubtitleStyle &s);
 
 private:
+    struct StyleCardRefs {
+        QPushButton *button = nullptr;
+        StylePreviewWidget *thumb = nullptr;
+        QLabel *nameLabel = nullptr;
+        QLabel *tagLabel = nullptr;
+    };
+
     void buildUI();
     void syncUi();
     void emitChanged();
@@ -44,6 +51,11 @@ private:
     void refreshCustomList();
     void applyCustomStyle(const QString &name);
     void updateLibraryHeight();
+    void refreshCardSelection();
+    StyleCardRefs makeStyleCard(QWidget *parent, const SubtitleStyle &style,
+                                const QString &name, const std::function<void()> &onActivated);
+    static QString styleDescriptor(const SubtitleStyle &s);
+    static bool sameVisualStyle(const SubtitleStyle &a, const SubtitleStyle &b);
     void pickTextColor();
     void pickOutlineColor();
     void pickShadowColor();
@@ -94,9 +106,13 @@ private:
     QVector<StylePreviewWidget*> m_customThumbs;
     QVector<QLabel*> m_customNameLabels;
     QVector<QLabel*> m_customTagLabels;
+    QVector<SubtitleStyle> m_customStyles;
 
     // Retranslatable labels
     QLabel *m_canvasHint = nullptr;
+    QWidget *m_mineEmpty = nullptr;
+    QLabel *m_mineEmptyTitle = nullptr;
+    QLabel *m_mineEmptyBody = nullptr;
     QLabel *m_headerTitle = nullptr;
     QPushButton *m_saveStyleBtn = nullptr;
     QLabel *m_mineHint = nullptr;

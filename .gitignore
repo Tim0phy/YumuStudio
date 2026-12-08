@@ -1,5 +1,7 @@
 # --- Build artifacts ---
 build/
+build.old-*/
+build_log*.txt
 msvc/
 .ccache/
 

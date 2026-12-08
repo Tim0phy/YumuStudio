@@ -5865,5 +5865,253 @@
 <source>Choose whether the CPU or the GPU decodes the preview video</source>
 <translation>選擇以 CPU 或 GPU 解碼預覽影片</translation>
 </message>
+<message>
+<source>置頂</source>
+<translation>置頂</translation>
+</message>
+<message>
+<source>自訂位置</source>
+<translation>自訂位置</translation>
+</message>
+<message>
+<source>尚未儲存任何樣式</source>
+<translation>尚未儲存任何樣式</translation>
+</message>
+<message>
+<source>微調字幕樣式後，按「存為我的樣式」，即可在這裡一鍵套用。</source>
+<translation>微調字幕樣式後，按「存為我的樣式」，即可在這裡一鍵套用。</translation>
+</message>
+<message>
+<source>底色</source>
+<translation>底色</translation>
+</message>
+<message>
+<source>底部</source>
+<translation>底部</translation>
+</message>
+<message>
+<source>純文字</source>
+<translation>純文字</translation>
+</message>
+<message>
+<source>置中</source>
+<translation>置中</translation>
+</message>
+<message>
+<source>雙語</source>
+<translation>雙語</translation>
+</message>
+<message>
+<source>Applying portable update…</source>
+<translation>正在套用攜帶版更新…</translation>
+</message>
+<message>
+<source>Automatic installation is unavailable for this release. Open the release page to download it manually.</source>
+<translation>此版本無法自動安裝，請開啟發佈頁面手動下載。</translation>
+</message>
+<message>
+<source>Cannot write update file: %1</source>
+<translation>無法寫入更新檔案：%1</translation>
+</message>
+<message>
+<source>Check for updates</source>
+<translation>檢查更新</translation>
+</message>
+<message>
+<source>Checking for updates…</source>
+<translation>正在檢查更新…</translation>
+</message>
+<message>
+<source>Checking…</source>
+<translation>檢查中…</translation>
+</message>
+<message>
+<source>Checksum URL is not from a trusted host.</source>
+<translation>校驗碼網址不是來自受信任的主機。</translation>
+</message>
+<message>
+<source>Click to review and install %1</source>
+<translation>點擊查看並安裝 %1</translation>
+</message>
+<message>
+<source>Could not find SHA-256 checksum for %1.</source>
+<translation>找不到 %1 的 SHA-256 校驗碼。</translation>
+</message>
+<message>
+<source>Could not reach GitHub Releases.</source>
+<translation>無法連線至 GitHub Releases。</translation>
+</message>
+<message>
+<source>Current version: %1</source>
+<translation>目前版本：%1</translation>
+</message>
+<message>
+<source>Download &amp; Install</source>
+<translation>下載並安裝</translation>
+</message>
+<message>
+<source>Download failed: %1</source>
+<translation>下載失敗：%1</translation>
+</message>
+<message>
+<source>Downloading %1…</source>
+<translation>正在下載 %1…</translation>
+</message>
+<message>
+<source>Downloading update… %1 / %2 MB (%3%)</source>
+<translation>正在下載更新… %1 / %2 MB (%3%)</translation>
+</message>
+<message>
+<source>Downloading update… %1 MB</source>
+<translation>正在下載更新… %1 MB</translation>
+</message>
+<message>
+<source>Extracting portable update…</source>
+<translation>正在解壓縮攜帶版更新…</translation>
+</message>
+<message>
+<source>Failed to create extraction folder.</source>
+<translation>無法建立解壓縮資料夾。</translation>
+</message>
+<message>
+<source>Failed to create update staging directory.</source>
+<translation>無法建立更新暫存目錄。</translation>
+</message>
+<message>
+<source>Failed to download release checksums: %1</source>
+<translation>下載發佈校驗碼失敗：%1</translation>
+</message>
+<message>
+<source>Failed to extract the portable update archive.</source>
+<translation>解壓縮攜帶版更新檔失敗。</translation>
+</message>
+<message>
+<source>Failed to extract the portable update archive: %1</source>
+<translation>解壓縮攜帶版更新檔失敗：%1</translation>
+</message>
+<message>
+<source>Failed to launch the installer.</source>
+<translation>無法啟動安裝程式。</translation>
+</message>
+<message>
+<source>Failed to launch the portable updater.</source>
+<translation>無法啟動攜帶版更新輔助程式。</translation>
+</message>
+<message>
+<source>Failed to stage portable updater helper.</source>
+<translation>無法準備攜帶版更新輔助程式。</translation>
+</message>
+<message>
+<source>Fetching release checksums…</source>
+<translation>正在取得發佈校驗碼…</translation>
+</message>
+<message>
+<source>Finish or cancel the active task before installing an update.</source>
+<translation>安裝更新前，請先完成或取消目前進行中的任務。</translation>
+</message>
+<message>
+<source>Launching installer…</source>
+<translation>正在啟動安裝程式…</translation>
+</message>
+<message>
+<source>No release notes provided.</source>
+<translation>此版本未提供更新說明。</translation>
+</message>
+<message>
+<source>No trusted download package is available for this release.</source>
+<translation>此版本沒有可用的受信任安裝套件。</translation>
+</message>
+<message>
+<source>Portable package</source>
+<translation>攜帶版套件</translation>
+</message>
+<message>
+<source>Portable updater helper (yumu-updater.exe) was not found.</source>
+<translation>找不到攜帶版更新輔助程式（yumu-updater.exe）。</translation>
+</message>
+<message>
+<source>Preparing update…</source>
+<translation>正在準備更新…</translation>
+</message>
+<message>
+<source>Release notes</source>
+<translation>更新內容</translation>
+</message>
+<message>
+<source>Release page</source>
+<translation>發佈頁面</translation>
+</message>
+<message>
+<source>SHA-256 verification failed. The downloaded file was removed.</source>
+<translation>SHA-256 校驗失敗，已移除下載的檔案。</translation>
+</message>
+<message>
+<source>Software Update</source>
+<translation>軟體更新</translation>
+</message>
+<message>
+<source>Temporary directory is unsafe for downloading updates.</source>
+<translation>暫存目錄不符合安全性要求，無法下載更新。</translation>
+</message>
+<message>
+<source>This release does not include a SHA-256 checksum. Please download it manually from GitHub Releases.</source>
+<translation>此版本未提供 SHA-256 校驗碼，請至 GitHub Releases 手動下載。</translation>
+</message>
+<message>
+<source>Up to date</source>
+<translation>已是最新版本</translation>
+</message>
+<message>
+<source>Update %1</source>
+<translation>更新 %1</translation>
+</message>
+<message>
+<source>Update archive contains unsafe paths or symbolic links.</source>
+<translation>更新壓縮檔包含不安全的路徑或符號連結。</translation>
+</message>
+<message>
+<source>Update archive does not contain YumuStudio.exe.</source>
+<translation>更新壓縮檔中找不到 YumuStudio.exe。</translation>
+</message>
+<message>
+<source>Update available: %1</source>
+<translation>有可用更新：%1</translation>
+</message>
+<message>
+<source>Update cancelled.</source>
+<translation>已取消更新。</translation>
+</message>
+<message>
+<source>Update check failed</source>
+<translation>檢查更新失敗</translation>
+</message>
+<message>
+<source>Update check failed.</source>
+<translation>檢查更新失敗。</translation>
+</message>
+<message>
+<source>Update package filename is invalid.</source>
+<translation>更新套件檔名無效。</translation>
+</message>
+<message>
+<source>Verifying SHA-256 checksum…</source>
+<translation>正在驗證 SHA-256 校驗碼…</translation>
+</message>
+<message>
+<source>Version %1 → %2</source>
+<translation>版本 %1 → %2</translation>
+</message>
+<message>
+<source>Windows installer</source>
+<translation>Windows 安裝程式</translation>
+</message>
+<message>
+<source>Changes discarded</source>
+<translation>已捨棄變更</translation>
+</message>
+<message>
+<source>Settings saved</source>
+<translation>已儲存設定</translation>
+</message>
 </context>
 </TS>

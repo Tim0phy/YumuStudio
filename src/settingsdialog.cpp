@@ -13,6 +13,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -197,6 +198,9 @@ QWidget *SettingsDialog::buildGeneralPage()
     auto *behaviour = makeCard(tr("Behaviour"), tr("Updates, sleep prevention and correction learning."), &body);
     m_checkUpdates = new QCheckBox(tr("Check engine/model updates"), behaviour);
     m_checkAppUpdates = new QCheckBox(tr("Check for Yumu Studio updates"), behaviour);
+    m_checkUpdatesNowBtn = new QPushButton(tr("Check for updates"), behaviour);
+    m_checkUpdatesNowBtn->setObjectName(QStringLiteral("secondaryButton"));
+    m_updateStatusLabel = muted(tr("Current version: %1").arg(QStringLiteral(APP_VERSION)), behaviour);
     m_preventSleep = new QCheckBox(tr("Prevent sleep during long jobs"), behaviour);
     m_learnMistakes = new QCheckBox(tr("Learn repeatedly corrected terms"), behaviour);
     m_mistakeThreshold = new QSpinBox(behaviour);
@@ -204,6 +208,14 @@ QWidget *SettingsDialog::buildGeneralPage()
     m_mistakeThreshold->setSuffix(tr(" corrections"));
     body->addWidget(m_checkUpdates);
     body->addWidget(m_checkAppUpdates);
+    auto *updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(0, 2, 0, 4);
+    updateRow->setSpacing(10);
+    updateRow->addWidget(m_checkUpdatesNowBtn);
+    updateRow->addWidget(m_updateStatusLabel, 1);
+    body->addLayout(updateRow);
+    connect(m_checkUpdatesNowBtn, &QPushButton::clicked,
+            this, &SettingsDialog::checkForUpdatesRequested);
     body->addWidget(m_preventSleep);
     body->addWidget(m_learnMistakes);
     auto *learnForm = new QFormLayout;
@@ -387,6 +399,45 @@ void SettingsDialog::showPage(int index)
     for (int i = 0; i < m_navButtons.size(); ++i) m_navButtons.at(i)->setChecked(i == index);
     if (index == AboutPageIndex) {
         // no-op: the About page is static
+    }
+}
+
+int SettingsDialog::currentPage() const
+{
+    return m_pages ? m_pages->currentIndex() : GeneralPageIndex;
+}
+
+void SettingsDialog::done(int r)
+{
+    if (!isWindow()) {
+        if (r == QDialog::Rejected) {
+            loadFromConfig();
+            emit rejected();
+        } else if (r == QDialog::Accepted) {
+            emit accepted();
+        }
+        return;
+    }
+    QDialog::done(r);
+}
+
+void SettingsDialog::keyPressEvent(QKeyEvent *event)
+{
+    if (!isWindow()) {
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    QDialog::keyPressEvent(event);
+}
+
+void SettingsDialog::setUpdateCheckStatus(const QString &text, bool checking)
+{
+    if (m_checkUpdatesNowBtn) {
+        m_checkUpdatesNowBtn->setEnabled(!checking);
+        m_checkUpdatesNowBtn->setText(checking ? tr("Checking…") : tr("Check for updates"));
+    }
+    if (m_updateStatusLabel) {
+        m_updateStatusLabel->setText(text);
     }
 }
 

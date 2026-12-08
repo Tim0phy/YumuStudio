@@ -9,10 +9,13 @@ namespace UiTheme {
 namespace {
     struct Tokens {
         QColor windowBg, topBarBg, panelBg, panelHover, inputBg, timelineBg;
+        QColor sidebarBg, rowAlt;
         QColor border, borderSoft, inputBorder;
         QColor accent, accentHover, accentPressed;
         QColor pillBg, pillBorder;
         QColor navActiveBg, navActiveBorder, navActiveText;
+        QString hairline, accentTint, accentTintStrong, trackFill;
+        QString scrollHandleCss, scrollHandleHoverCss;
         QColor text, textSecond, textMuted;
         QColor danger, dangerBg, dangerBgHover, dangerText, dangerBorder;
         QColor dangerHover, dangerPressed;
@@ -27,23 +30,29 @@ namespace {
 
     Tokens makeLight() {
         Tokens t;
-        // Apple-inspired neutral surfaces, one system-blue accent.
-        t.windowBg   = "#F4F4F6"; t.topBarBg  = "#FAFAFC";
-        t.panelBg    = "#FFFFFF"; t.panelHover = "#F0F0F3";
-        t.inputBg    = "#FFFFFF"; t.timelineBg = "#F8F8FA";
-        t.border     = "#E2E2E7"; t.borderSoft = "#ECECF1"; t.inputBorder = "#D6D6DE";
-        t.accent     = "#0A84FF"; t.accentHover = "#0070E0"; t.accentPressed = "#005FC0";
-        t.pillBg       = "#E9F2FF"; t.pillBorder = "#C9E0FF";
-        t.navActiveBg = "#E9F2FF"; t.navActiveBorder = "#C9E0FF"; t.navActiveText = "#0066CC";
-        t.text       = "#1D1D1F"; t.textSecond = "#6E6E73"; t.textMuted = "#8E8E93";
+        // Apple "grouped" light: cool off-white canvas, white cards, hairlines.
+        t.windowBg   = "#F5F5F7"; t.topBarBg  = "#FAFAFD"; t.sidebarBg = "#ECECF1";
+        t.panelBg    = "#FFFFFF"; t.panelHover = "#F0F0F5"; t.rowAlt    = "#FAFAFC";
+        t.inputBg    = "#FFFFFF"; t.timelineBg = "#ECECF1";
+        t.border     = "#D9D9DE"; t.borderSoft = "#E6E6EB"; t.inputBorder = "#C8C8D0";
+        t.hairline         = QStringLiteral("rgba(0, 0, 0, 0.10)");
+        t.accentTint       = QStringLiteral("rgba(0, 122, 255, 0.12)");
+        t.accentTintStrong = QStringLiteral("rgba(0, 122, 255, 0.22)");
+        t.trackFill        = QStringLiteral("rgba(120, 120, 128, 0.13)");
+        t.scrollHandleCss      = QStringLiteral("rgba(0, 0, 0, 0.28)");
+        t.scrollHandleHoverCss = QStringLiteral("rgba(0, 0, 0, 0.42)");
+        t.accent     = "#007AFF"; t.accentHover = "#248AFF"; t.accentPressed = "#0060DF";
+        t.pillBg       = "#E4EEFB"; t.pillBorder = "#C9E0FF";
+        t.navActiveBg = "#E4EEFB"; t.navActiveBorder = "#C9E0FF"; t.navActiveText = "#0057D9";
+        t.text       = "#1D1D1F"; t.textSecond = "#5F5F66"; t.textMuted = "#8E8E93";
         t.danger     = "#FF3B30"; t.dangerBg = "#FFF1F0"; t.dangerBgHover = "#FFE3E1";
         t.dangerText = "#C81E1E"; t.dangerBorder = "#FFC9C6";
         t.dangerHover = "#A93226"; t.dangerPressed = "#922B21";
         t.success    = "#248A3D"; t.successBorder = "#BCE8C6"; t.successBg = "#EAF5EC";
         t.warning    = "#C77700";
-        t.wave       = "#8E8E93"; t.wavePlayed = "#0A84FF"; t.grid = "#E2E2E7";
+        t.wave       = "#8E8E93"; t.wavePlayed = "#007AFF"; t.grid = "#D9D9DE";
         t.menuBg     = "#FFFFFF"; t.menuItem = "#1D1D1F";
-        t.menuItemSelectedBg = "#E9F2FF"; t.menuItemSelectedText = "#0066CC";
+        t.menuItemSelectedBg = "#007AFF"; t.menuItemSelectedText = "#FFFFFF";
         t.tooltipBg  = "#1D1D1F"; t.tooltipText = "#FFFFFF";
         t.scrollHandle = "#C7C7CC"; t.scrollHandleHover = "#8E8E93";
         t.popoverBg  = QColor(29, 29, 31, 245); t.popoverText = "#FFFFFF";
@@ -52,22 +61,29 @@ namespace {
 
     Tokens makeDark() {
         Tokens t;
-        t.windowBg   = "#151517"; t.topBarBg  = "#1C1C1F";
-        t.panelBg    = "#202024"; t.panelHover = "#2A2A2F";
-        t.inputBg    = "#26262B"; t.timelineBg = "#18181B";
-        t.border     = "#34343A"; t.borderSoft = "#29292E"; t.inputBorder = "#44444C";
-        t.accent     = "#0A84FF"; t.accentHover = "#3D9BFF"; t.accentPressed = "#006EDB";
-        t.pillBg     = "#17314D"; t.pillBorder = "#274D73";
-        t.navActiveBg = "#1B334D"; t.navActiveBorder = "#274D73"; t.navActiveText = "#64B5FF";
-        t.text       = "#F5F5F7"; t.textSecond = "#A1A1A6"; t.textMuted = "#6E6E73";
+        // Apple dark materials: deep neutral canvas, elevated cards, hairlines.
+        t.windowBg   = "#1E1E21"; t.topBarBg  = "#232327"; t.sidebarBg = "#242429";
+        t.panelBg    = "#28282E"; t.panelHover = "#32323A"; t.rowAlt    = "#232329";
+        t.inputBg    = "#2D2D34"; t.timelineBg = "#1A1A1F";
+        t.border     = "#37373E"; t.borderSoft = "#2E2E35"; t.inputBorder = "#47474F";
+        t.hairline         = QStringLiteral("rgba(255, 255, 255, 0.09)");
+        t.accentTint       = QStringLiteral("rgba(10, 132, 255, 0.24)");
+        t.accentTintStrong = QStringLiteral("rgba(10, 132, 255, 0.36)");
+        t.trackFill        = QStringLiteral("rgba(120, 120, 128, 0.24)");
+        t.scrollHandleCss      = QStringLiteral("rgba(255, 255, 255, 0.24)");
+        t.scrollHandleHoverCss = QStringLiteral("rgba(255, 255, 255, 0.38)");
+        t.accent     = "#0A84FF"; t.accentHover = "#3396FF"; t.accentPressed = "#0063CE";
+        t.pillBg     = "#1C3A5C"; t.pillBorder = "#2C5378";
+        t.navActiveBg = "#1E3A5C"; t.navActiveBorder = "#2C5378"; t.navActiveText = "#63B0FF";
+        t.text       = "#F5F5F7"; t.textSecond = "#A2A2A7"; t.textMuted = "#6E6E73";
         t.danger     = "#FF453A"; t.dangerBg = "#3A2320"; t.dangerBgHover = "#4A2C28";
         t.dangerText = "#FFCDD2"; t.dangerBorder = "#6B3A36";
         t.dangerHover = "#E0847C"; t.dangerPressed = "#D06F68";
         t.success    = "#30D158"; t.successBorder = "#295A35"; t.successBg = "#31452F";
         t.warning    = "#FFD60A";
-        t.wave       = "#636366"; t.wavePlayed = "#64B5FF"; t.grid = "#34343A";
-        t.menuBg     = "#252529"; t.menuItem = "#F5F5F7";
-        t.menuItemSelectedBg = "#1B334D"; t.menuItemSelectedText = "#64B5FF";
+        t.wave       = "#636366"; t.wavePlayed = "#64B5FF"; t.grid = "#37373E";
+        t.menuBg     = "#2C2C32"; t.menuItem = "#F5F5F7";
+        t.menuItemSelectedBg = "#0A84FF"; t.menuItemSelectedText = "#FFFFFF";
         t.tooltipBg  = "#F5F5F7"; t.tooltipText = "#1D1D1F";
         t.scrollHandle = "#48484E"; t.scrollHandleHover = "#8E8E93";
         t.popoverBg  = QColor(37, 37, 41, 245); t.popoverText = "#F5F5F7";
@@ -92,32 +108,37 @@ namespace {
 
     QString interpolate(QString qss) {
         const Tokens &t = tok();
-        const QHash<QString, QColor> map = {
-            {"windowBg", t.windowBg}, {"topBarBg", t.topBarBg},
-            {"panelBg", t.panelBg}, {"panelHover", t.panelHover},
-            {"inputBg", t.inputBg}, {"timelineBg", t.timelineBg},
-            {"border", t.border}, {"borderSoft", t.borderSoft},
-            {"inputBorder", t.inputBorder},
-            {"accent", t.accent}, {"accentHover", t.accentHover},
-            {"accentPressed", t.accentPressed},
-            {"pillBg", t.pillBg}, {"pillBorder", t.pillBorder},
-            {"navActiveBg", t.navActiveBg}, {"navActiveBorder", t.navActiveBorder},
-            {"navActiveText", t.navActiveText},
-            {"text", t.text}, {"textSecond", t.textSecond}, {"textMuted", t.textMuted},
-            {"danger", t.danger}, {"dangerBg", t.dangerBg},
-            {"dangerBgHover", t.dangerBgHover}, {"dangerText", t.dangerText},
-            {"dangerBorder", t.dangerBorder},
-            {"dangerHover", t.dangerHover}, {"dangerPressed", t.dangerPressed},
-            {"success", t.success}, {"successBorder", t.successBorder}, {"successBg", t.successBg},
-            {"warning", t.warning},
-            {"menuBg", t.menuBg}, {"menuItem", t.menuItem},
-            {"menuItemSelectedBg", t.menuItemSelectedBg},
-            {"menuItemSelectedText", t.menuItemSelectedText},
-            {"tooltipBg", t.tooltipBg}, {"tooltipText", t.tooltipText},
-            {"scrollHandle", t.scrollHandle}, {"scrollHandleHover", t.scrollHandleHover}
+        const QHash<QString, QString> map = {
+            {"windowBg", t.windowBg.name()}, {"topBarBg", t.topBarBg.name()},
+            {"sidebarBg", t.sidebarBg.name()},
+            {"panelBg", t.panelBg.name()}, {"panelHover", t.panelHover.name()},
+            {"inputBg", t.inputBg.name()}, {"timelineBg", t.timelineBg.name()},
+            {"rowAlt", t.rowAlt.name()},
+            {"border", t.border.name()}, {"borderSoft", t.borderSoft.name()},
+            {"inputBorder", t.inputBorder.name()},
+            {"hairline", t.hairline},
+            {"accentTint", t.accentTint}, {"accentTintStrong", t.accentTintStrong},
+            {"trackFill", t.trackFill},
+            {"accent", t.accent.name()}, {"accentHover", t.accentHover.name()},
+            {"accentPressed", t.accentPressed.name()},
+            {"pillBg", t.pillBg.name()}, {"pillBorder", t.pillBorder.name()},
+            {"navActiveBg", t.navActiveBg.name()}, {"navActiveBorder", t.navActiveBorder.name()},
+            {"navActiveText", t.navActiveText.name()},
+            {"text", t.text.name()}, {"textSecond", t.textSecond.name()}, {"textMuted", t.textMuted.name()},
+            {"danger", t.danger.name()}, {"dangerBg", t.dangerBg.name()},
+            {"dangerBgHover", t.dangerBgHover.name()}, {"dangerText", t.dangerText.name()},
+            {"dangerBorder", t.dangerBorder.name()},
+            {"dangerHover", t.dangerHover.name()}, {"dangerPressed", t.dangerPressed.name()},
+            {"success", t.success.name()}, {"successBorder", t.successBorder.name()}, {"successBg", t.successBg.name()},
+            {"warning", t.warning.name()},
+            {"menuBg", t.menuBg.name()}, {"menuItem", t.menuItem.name()},
+            {"menuItemSelectedBg", t.menuItemSelectedBg.name()},
+            {"menuItemSelectedText", t.menuItemSelectedText.name()},
+            {"tooltipBg", t.tooltipBg.name()}, {"tooltipText", t.tooltipText.name()},
+            {"scrollHandle", t.scrollHandleCss}, {"scrollHandleHover", t.scrollHandleHoverCss}
         };
         for (auto it = map.constBegin(); it != map.constEnd(); ++it)
-            qss.replace(QStringLiteral("%") + it.key() + QStringLiteral("%"), it.value().name(QColor::HexRgb));
+            qss.replace(QStringLiteral("%") + it.key() + QStringLiteral("%"), it.value());
         return qss;
     }
 }
@@ -152,6 +173,14 @@ QColor panelBg()   { return tok().panelBg; }
 QColor panelHover(){ return tok().panelHover; }
 QColor inputBg()   { return tok().inputBg; }
 QColor timelineBg(){ return tok().timelineBg; }
+QColor sidebarBg() { return tok().sidebarBg; }
+QColor rowAlt()    { return tok().rowAlt; }
+QString hairline()         { return tok().hairline; }
+QString accentTint()       { return tok().accentTint; }
+QString accentTintStrong() { return tok().accentTintStrong; }
+QString trackFill()        { return tok().trackFill; }
+QString scrollHandleCss()      { return tok().scrollHandleCss; }
+QString scrollHandleHoverCss() { return tok().scrollHandleHoverCss; }
 QColor border()      { return tok().border; }
 QColor borderSoft()  { return tok().borderSoft; }
 QColor inputBorder() { return tok().inputBorder; }

@@ -68,6 +68,12 @@ target_include_directories(yumu-transcribe PRIVATE
 target_link_libraries(yumu-transcribe PRIVATE Qt6::Core)
 add_dependencies(YumuStudio yumu-transcribe)
 
+add_executable(yumu-updater WIN32
+    "${CMAKE_SOURCE_DIR}/tools/yumu_updater.cpp"
+)
+target_link_libraries(yumu-updater PRIVATE shell32 user32)
+add_dependencies(YumuStudio yumu-updater)
+
 if(MSVC)
     # /Zc:__cplusplus reports the true C++ standard level (otherwise MSVC keeps
     # __cplusplus == 199711L), which Qt's qcompilerdetection.h requires for C++17.
@@ -75,6 +81,9 @@ if(MSVC)
     target_compile_definitions(YumuStudio PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(yumu-transcribe PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
     target_compile_definitions(yumu-transcribe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(yumu-updater PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
+    target_compile_definitions(yumu-updater PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    set_property(TARGET yumu-updater PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 target_compile_definitions(YumuStudio PRIVATE
@@ -82,7 +91,7 @@ target_compile_definitions(YumuStudio PRIVATE
     APP_NAME="Yumu Studio"
 )
 
-install(TARGETS YumuStudio yumu-transcribe RUNTIME DESTINATION bin)
+install(TARGETS YumuStudio yumu-transcribe yumu-updater RUNTIME DESTINATION bin)
 
 include(CTest)
 if(BUILD_TESTING)

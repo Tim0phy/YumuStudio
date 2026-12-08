@@ -1,6 +1,7 @@
 #pragma once
 #include <QWidget>
 #include <QLabel>
+#include <QPixmap>
 #include <QTimer>
 #include <QVector>
 #include "subtitlemodel.h"
@@ -30,6 +31,9 @@ public slots:
 
 signals:
     void seekRequested(qint64 posMs);
+    void scrubStarted();
+    void scrubMoved(qint64 posMs);
+    void scrubEnded(qint64 posMs);
     void subtitleMoved();
     void selectionChanged(int row);
 
@@ -57,6 +61,8 @@ private:
     // within threshold) and sets *snapped for drawing the guide line.
     qint64 snapMs(qint64 ms, int excludeRow, bool *snapped) const;
     void nudgeSelected(qint64 deltaMs);
+    void invalidateWaveformCache();
+    void ensureWaveformCache(int widthPx, int waveH, qint64 viewLen);
     qreal snapThresholdPx() const { return 8.0; }
     static constexpr int kRulerHeight = 20;
 
@@ -90,4 +96,14 @@ private:
     AudioPeaks m_peaks;
     QString    m_mediaPath;
     bool       m_peaksProgressConnected = false;
+
+    QPixmap    m_wavePendingCache;
+    QPixmap    m_wavePlayedCache;
+    int        m_waveCacheW = 0;
+    int        m_waveCacheH = 0;
+    qreal      m_waveCacheDpr = 0.0;
+    qint64     m_waveCacheViewStart = -1;
+    qint64     m_waveCacheViewLen = -1;
+    int        m_waveCachePeakCount = -1;
+    bool       m_waveCacheDirty = true;
 };

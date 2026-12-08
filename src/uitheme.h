@@ -22,6 +22,15 @@ namespace UiTheme {
     QColor windowBg();      QColor topBarBg();
     QColor panelBg();       QColor panelHover();
     QColor inputBg();       QColor timelineBg();
+    QColor sidebarBg();     QColor rowAlt();
+
+    // Translucent / raw tokens (contain alpha; interpolated verbatim into QSS)
+    QString hairline();         // 1px separator between materials
+    QString accentTint();       // selected-row fill, ~12-22% accent
+    QString accentTintStrong(); // pressed/active fill
+    QString trackFill();        // segmented-control + pill track
+    QString scrollHandleCss();  // scrollbars, may carry alpha
+    QString scrollHandleHoverCss();
 
     QColor border();        QColor borderSoft();    QColor inputBorder();
 

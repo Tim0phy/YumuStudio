@@ -104,9 +104,10 @@ void SimpleExportDialog::buildUI() {
         badge->setFixedHeight(20);
         badge->setAlignment(Qt::AlignCenter);
         badge->setStyleSheet(green
-            ? QStringLiteral("background: rgba(52,199,119,0.14); color:%1; border:1px solid %2;"
-                             "border-radius:4px; padding:2px 8px; font-size:10px; font-weight:700;")
-                .arg(UiTheme::hex(UiTheme::success()), UiTheme::hex(UiTheme::successBorder()))
+            ? QStringLiteral("background: %1; color:%2; border:1px solid %3;"
+                             "border-radius:4px; padding:2px 8px; font-size:10px; font-weight:600; letter-spacing: 0.3px;")
+                .arg(UiTheme::hex(UiTheme::successBg()), UiTheme::hex(UiTheme::success()),
+                     UiTheme::hex(UiTheme::successBorder()))
             : QStringLiteral("background:%1; color:%2; border:1px solid %3;"
                              "border-radius:4px; padding:2px 8px; font-size:10px; font-weight:700;")
                 .arg(UiTheme::hex(UiTheme::panelHover()),

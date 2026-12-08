@@ -21,7 +21,7 @@ YumuToolTip::YumuToolTip()
     setAttribute(Qt::WA_ShowWithoutActivating, true);
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setWindowFlag(Qt::WindowDoesNotAcceptFocus, true);
-    QFont f(QStringLiteral("Inter"), 8);
+    QFont f(QStringLiteral("Segoe UI Variable Text"), 9);
     f.setStyleHint(QFont::SansSerif);
     setFont(f);
     setContentsMargins(kPadH, kPadV, kPadH, kPadV);
@@ -41,7 +41,7 @@ void YumuToolTip::showTip(const QString &text, const QPoint &globalPos) {
     if (tip.isEmpty()) { hideTip(); return; }
     YumuToolTip *s = instance();
     // Re-apply token colours every show so theme switches are honoured.
-    QFont f(QStringLiteral("Inter"), 8);
+    QFont f(QStringLiteral("Segoe UI Variable Text"), 9);
     f.setStyleHint(QFont::SansSerif);
     s->setFont(f);
     s->setText(tip);

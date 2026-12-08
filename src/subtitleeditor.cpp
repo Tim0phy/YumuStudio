@@ -1,6 +1,7 @@
 #include "subtitleeditor.h"
 #include "appconfig.h"
 #include "learnedterms.h"
+#include "typography.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -132,6 +133,10 @@ void SubtitleEditor::buildUI() {
     m_table->setColumnCount(5);
     m_table->setHorizontalHeaderLabels({tr("#"), tr("Start"), tr("End"), tr("Subtitle"), tr("Translation")});
     auto *hh = m_table->horizontalHeader();
+    QFont headerFont = hh->font();
+    headerFont.setPointSize(8);
+    headerFont.setWeight(QFont::DemiBold);
+    hh->setFont(headerFont);
     hh->setSectionResizeMode(0, QHeaderView::Fixed);
     hh->setDefaultSectionSize(44);
     hh->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -199,11 +204,13 @@ void SubtitleEditor::refreshTable() {
     const int scrollValue = m_table->verticalScrollBar() ? m_table->verticalScrollBar()->value() : 0;
     m_updating = true;
     m_table->setRowCount(m_model->rowCount());
+    const QFont monoFont = Typography::mono(9.0);
     for (int i = 0; i < m_model->rowCount(); ++i) {
         const auto &e = m_model->entryAt(i);
         auto setCell = [&](int col, const QString &txt, bool editable=true){
             auto *item = new QTableWidgetItem(txt);
             if (!editable) item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+            if (col <= 2) item->setFont(monoFont);   // index + timecodes in mono
             m_table->setItem(i, col, item);
         };
         setCell(0, QString::number(e.index), false);

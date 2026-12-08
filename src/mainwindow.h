@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QProgressBar>
 #include <QLabel>
 #include <QStackedWidget>
@@ -9,6 +10,7 @@
 #include "translationengine.h"
 #include "subtitlecorrectionengine.h"
 #include "appupdatechecker.h"
+#include "appupdateinstaller.h"
 #include "ffmpegexporter.h"
 #include "translationpreviewdialog.h"
 #include "glossary.h"
@@ -21,6 +23,7 @@ class GlossaryCard;
 class PromptCard;
 class SettingsDialog;
 class ModelManagerPage;
+class UpdateDialog;
 class QPushButton;
 class QToolButton;
 class QMenu;
@@ -39,6 +42,7 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dropEvent(QDropEvent *e) override;
+    bool eventFilter(QObject *obj, QEvent *event) override;
 
 private slots:
     void openVideo();
@@ -51,9 +55,10 @@ private slots:
     void startSubtitleCorrection();
     void onSubtitleCorrected(int index, QString text);
     void onCorrectionFinished(bool ok, const QString &err);
-    void onAppUpdateCheckFinished(bool ok, bool updateAvailable,
-                                  const QString &latestVersion,
-                                  const QString &releaseUrl,
+    void checkForUpdatesManually();
+    void showUpdateDialog();
+    void onAppUpdateCheckFinished(bool ok, bool updateAvailable, bool manual,
+                                  const AppReleaseInfo &release,
                                   const QString &error);
     void startExport();
     void startAdvancedExport();
@@ -75,9 +80,11 @@ private:
     QWidget *buildWorkspace();
     void createSettingsPage();
     void connectSignals();
+    void refreshChromeIcons();
     void retranslateUi();
     void refreshLanguageChoices();
     void updateStatusBar(const QString &msg);
+    void setStatusDot(const char *state);
     void setProgress(int pct, const QString &msg);
     void updateTaskPowerRequest(bool active);
     void beginTask();
@@ -101,6 +108,9 @@ private:
     TranslationEngine *m_translator = nullptr;
     SubtitleCorrectionEngine *m_corrector = nullptr;
     AppUpdateChecker *m_appUpdate = nullptr;
+    AppUpdateInstaller *m_appUpdater = nullptr;
+    AppReleaseInfo m_availableRelease;
+    QPointer<UpdateDialog> m_updateDialog;
     FFmpegExporter *m_exporter = nullptr;
     QString m_currentVideoPath;
     qint64 m_videoDurationMs = 0;
@@ -120,12 +130,15 @@ private:
 
     QLabel *m_titleLabel = nullptr;
     QLabel *m_fileNameLabel = nullptr;
+    QFrame *m_statusDot = nullptr;
+    QLabel *m_emptyIcon = nullptr;
     QLabel *m_readyText = nullptr;
     QLabel *m_sidebarEdition = nullptr;
     QLabel *m_sidebarHint = nullptr;
     QPushButton *m_navWorkspaceButton = nullptr;
     QPushButton *m_navModelsButton = nullptr;
     QPushButton *m_navSettingsButton = nullptr;
+    QPushButton *m_updatePillBtn = nullptr;
 
     QPushButton *m_fileOpenBtn = nullptr;
     QPushButton *m_fileTranscribeBtn = nullptr;
