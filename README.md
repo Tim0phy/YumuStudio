@@ -5,6 +5,7 @@
 </div>
 
 Yumu Studio 是專為 Windows 打造的桌面字幕工作站，以單一 **transcribe.cpp** 引擎支援 Whisper、Parakeet、Qwen3-ASR、Fun-ASR-Nano 等多個 GGUF 模型家族。語音、模型與字幕全程留在本機；僅在主動使用 AI 翻譯、AI 校正或檢查應用程式更新時才會連線。
+<img width="901" height="581" alt="image" src="https://github.com/user-attachments/assets/bfc92da9-fa12-4503-b585-494d4a52d04f" />
 
 ## 新版重點與主要功能
 
