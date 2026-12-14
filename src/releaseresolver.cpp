@@ -315,6 +315,11 @@ bool ReleaseResolver::chooseBestAsset(const QList<Asset> &assets, const QStringL
     return true;
 }
 
+void ReleaseResolver::settle(bool ok, const QString &message)
+{
+    settle(ok, message, {}, {});
+}
+
 void ReleaseResolver::settle(bool ok, const QString &message, const QString &tag,
                              const Asset &asset)
 {

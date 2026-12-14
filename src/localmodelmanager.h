@@ -8,6 +8,7 @@
 
 class DownloadJob;
 class QNetworkAccessManager;
+class QNetworkReply;
 class QThread;
 class ReleaseResolver;
 
@@ -26,11 +27,11 @@ public:
 
     void download(const CatalogModel &model, const QString &quant, const QString &root = {});
     void cancel();
-    bool isDownloading() const { return m_download != nullptr || m_reply != nullptr; }
+    bool isDownloading() const;
 
     void removeAsync(const QString &path);
     void importGgufAsync(const QString &source, const QString &root = {});
-    bool isFileJobBusy() const { return m_fileThread != nullptr; }
+    bool isFileJobBusy() const;
 
     void checkCatalogUpdate();
 
@@ -49,7 +50,7 @@ private:
 
     QNetworkAccessManager *m_network = nullptr;
     DownloadJob *m_download = nullptr;
-    QPointer<class QNetworkReply> m_reply;
+    QPointer<QNetworkReply> m_reply;
     QPointer<QThread> m_fileThread;
     CatalogModel m_model;
     QString m_quant;

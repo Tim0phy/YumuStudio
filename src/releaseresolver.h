@@ -46,8 +46,9 @@ private:
     void parseAtomFeed(const QByteArray &payload);
     void fetchNextTag();
     void parseExpandedAssets(const QByteArray &payload);
-    void settle(bool ok, const QString &message, const QString &tag = {},
-                const Asset &asset = {});
+    void settle(bool ok, const QString &message);
+    void settle(bool ok, const QString &message, const QString &tag,
+                const Asset &asset);
     void clearReply();
 
     QNetworkAccessManager *m_network = nullptr;

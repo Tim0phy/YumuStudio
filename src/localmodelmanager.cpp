@@ -82,6 +82,16 @@ LocalModelManager::~LocalModelManager()
     }
 }
 
+bool LocalModelManager::isDownloading() const
+{
+    return m_download != nullptr || m_reply != nullptr;
+}
+
+bool LocalModelManager::isFileJobBusy() const
+{
+    return m_fileThread != nullptr;
+}
+
 QString LocalModelManager::defaultRoot()
 {
     if (AppConfig::isPortableMode())
