@@ -6113,5 +6113,65 @@
 <source>Settings saved</source>
 <translation>已儲存設定</translation>
 </message>
+<message>
+<source>All files (*)</source>
+<translation>所有檔案 (*)</translation>
+</message>
+<message>
+<source>Apple Metal</source>
+<translation>Apple Metal</translation>
+</message>
+<message>
+<source>Failed to open the update package.</source>
+<translation>無法開啟更新套件。</translation>
+</message>
+<message>
+<source>GPU 解碼 (Apple VideoToolbox)</source>
+<translation>GPU 解碼 (Apple VideoToolbox)</translation>
+</message>
+<message>
+<source>h264_videotoolbox — Apple hardware-accelerated H.264</source>
+<translation>h264_videotoolbox — Apple 硬體加速 H.264</translation>
+</message>
+<message>
+<source>hevc_videotoolbox — Apple hardware-accelerated HEVC</source>
+<translation>hevc_videotoolbox — Apple 硬體加速 HEVC</translation>
+</message>
+<message>
+<source>Official package for Apple Silicon with Metal GPU acceleration and CPU fallback.</source>
+<translation>適用於 Apple Silicon 的官方套件，支援 Metal GPU 加速與 CPU 回退。</translation>
+</message>
+<message>
+<source>Opening update package…</source>
+<translation>正在開啟更新套件…</translation>
+</message>
+<message>
+<source>Portable self-update is only supported on Windows.</source>
+<translation>可攜版自動更新僅支援 Windows。</translation>
+</message>
+<message>
+<source>Requires macOS on Apple Silicon. Falls back to CPU automatically if needed.</source>
+<translation>需要 Apple Silicon 的 macOS，必要時會自動回退至 CPU。</translation>
+</message>
+<message>
+<source>Select ffmpeg</source>
+<translation>選擇 ffmpeg</translation>
+</message>
+<message>
+<source>Select yumu-transcribe</source>
+<translation>選擇 yumu-transcribe</translation>
+</message>
+<message>
+<source>The runtime archive contains an unsafe symbolic link.</source>
+<translation>執行環境封存檔包含不安全的符號連結。</translation>
+</message>
+<message>
+<source>The runtime archive does not contain %1.</source>
+<translation>執行環境封存檔中缺少 %1。</translation>
+</message>
+<message>
+<source>transcribe.cpp · Apple Metal</source>
+<translation>transcribe.cpp · Apple Metal</translation>
+</message>
 </context>
 </TS>

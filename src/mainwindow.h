@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <cstdint>
 #include <QPointer>
 #include <QProgressBar>
 #include <QLabel>
@@ -172,4 +173,7 @@ private:
     LocalModelManager *m_updateManager = nullptr;
     QList<GlossaryEntry> m_activeGlossary;
     int m_activeTasks = 0;
+#ifdef Q_OS_MACOS
+    uint32_t m_sleepAssertionId = 0;
+#endif
 };

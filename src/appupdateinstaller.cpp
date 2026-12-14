@@ -317,6 +317,13 @@ void AppUpdateInstaller::verifyAndLaunch(const QString &downloadedPath) {
 }
 
 bool AppUpdateInstaller::launchInstaller(const QString &installerPath, QString *errorOut) {
+#ifdef Q_OS_MACOS
+    emit progressChanged(-1, tr("Opening update package…"));
+    const bool started = QProcess::startDetached(QStringLiteral("/usr/bin/open"), {installerPath});
+    if (!started && errorOut)
+        *errorOut = tr("Failed to open the update package.");
+    return started;
+#else
     emit progressChanged(-1, tr("Launching installer…"));
     const QStringList args = {
         QStringLiteral("/SILENT"),
@@ -327,9 +334,15 @@ bool AppUpdateInstaller::launchInstaller(const QString &installerPath, QString *
     if (!started && errorOut)
         *errorOut = tr("Failed to launch the installer.");
     return started;
+#endif
 }
 
 bool AppUpdateInstaller::launchPortableUpdater(const QString &zipPath, QString *errorOut) {
+#ifndef Q_OS_WIN
+    Q_UNUSED(zipPath);
+    if (errorOut) *errorOut = tr("Portable self-update is only supported on Windows.");
+    return false;
+#else
     emit progressChanged(-1, tr("Extracting portable update…"));
     const QString extractDir = QDir(m_stagingDir).filePath(QStringLiteral("extracted"));
     if (!QDir().mkpath(extractDir)) {
@@ -392,6 +405,7 @@ bool AppUpdateInstaller::launchPortableUpdater(const QString &zipPath, QString *
     if (!started && errorOut)
         *errorOut = tr("Failed to launch the portable updater.");
     return started;
+#endif
 }
 
 void AppUpdateInstaller::cleanupStaging() {

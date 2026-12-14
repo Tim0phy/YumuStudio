@@ -18,6 +18,8 @@ YumuStudio_v2_Portable.zip
 # --- Internal / audit ---
 _audit/
 __pycache__/
+CODE_REVIEW_REPORT.md
+CODE_REVIEW_BUGS_LEAKS.md
 
 # --- Non-project media ---
 *.mp4

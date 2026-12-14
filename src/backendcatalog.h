@@ -35,6 +35,10 @@ public:
     static QString variantLabel(const QString &variantId);
     static BackendAsset fallbackAssetNamed(const QString &fileName);
 
+    static QString runtimeLibraryName();
+    static QString runnerExecutableName();
+    static QString bundledRuntimeDirectory();
+
     static QString installRoot();
     static QString variantDir(const QString &variantId);
     static QString runtimeDirectory(const QString &variantId);

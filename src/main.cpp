@@ -22,7 +22,11 @@ int main(int argc, char *argv[]) {
     {
         const bool hw = AppConfig::instance().preview.hardwarePreview;
         if (hw) {
+#ifdef Q_OS_MACOS
+            qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "videotoolbox");
+#else
             qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "d3d11va,d3d12va,dxva2");
+#endif
             qputenv("QT_DISABLE_HW_TEXTURES_CONVERSION", "0");
         } else {
             qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");

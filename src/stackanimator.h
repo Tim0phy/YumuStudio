@@ -19,4 +19,8 @@ bool animate(QStackedWidget *stack, int newIndex, int duration = 0,
 // Same transition; kept for call-site clarity for content swaps.
 bool fadeIn(QStackedWidget *stack, int newIndex, int duration = 0);
 
+// Returns true when system UI animations are enabled (respects Windows
+// SPI_GETCLIENTAREAANIMATION and macOS Reduce Motion).
+bool animationsEnabled();
+
 } // namespace StackAnimator

@@ -13,6 +13,16 @@ constexpr int kRadius = 10;
 constexpr int kPadH = 10;
 constexpr int kPadV = 6;
 constexpr int kMaxWidth = 280;
+
+QFont tooltipFont() {
+#ifdef Q_OS_MACOS
+    QFont f(QStringLiteral("SF Pro Text"), 11);
+#else
+    QFont f(QStringLiteral("Segoe UI Variable Text"), 9);
+#endif
+    f.setStyleHint(QFont::SansSerif);
+    return f;
+}
 } // namespace
 
 YumuToolTip::YumuToolTip()
@@ -21,9 +31,7 @@ YumuToolTip::YumuToolTip()
     setAttribute(Qt::WA_ShowWithoutActivating, true);
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setWindowFlag(Qt::WindowDoesNotAcceptFocus, true);
-    QFont f(QStringLiteral("Segoe UI Variable Text"), 9);
-    f.setStyleHint(QFont::SansSerif);
-    setFont(f);
+    setFont(tooltipFont());
     setContentsMargins(kPadH, kPadV, kPadH, kPadV);
     setWordWrap(true);
     setMaximumWidth(kMaxWidth);
@@ -41,9 +49,7 @@ void YumuToolTip::showTip(const QString &text, const QPoint &globalPos) {
     if (tip.isEmpty()) { hideTip(); return; }
     YumuToolTip *s = instance();
     // Re-apply token colours every show so theme switches are honoured.
-    QFont f(QStringLiteral("Segoe UI Variable Text"), 9);
-    f.setStyleHint(QFont::SansSerif);
-    s->setFont(f);
+    s->setFont(tooltipFont());
     s->setText(tip);
     s->adjustSize();
     s->placeNear(globalPos);

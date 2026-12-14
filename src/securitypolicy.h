@@ -4,6 +4,7 @@
 #include <QUrl>
 #include <QFileInfo>
 #include <QDir>
+#include <QDirIterator>
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -175,10 +176,15 @@ inline bool isSafeTempRoot(const QString &root) {
     if (!fi.exists() || !fi.isDir()) return false;
     if (fi.isSymLink()) return false;
     const QString canonical = fi.canonicalFilePath().toLower();
+    auto normalizeRoot = [](const QString &p) -> QString {
+        if (p.isEmpty()) return {};
+        const QString canon = QFileInfo(p).canonicalFilePath();
+        return QDir::fromNativeSeparators(canon.isEmpty() ? p : canon).toLower();
+    };
     const QStringList safeRoots = {
-        QDir::fromNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).toLower(),
-        QDir::fromNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).toLower(),
-        QDir::fromNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).toLower(),
+        normalizeRoot(QStandardPaths::writableLocation(QStandardPaths::TempLocation)),
+        normalizeRoot(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)),
+        normalizeRoot(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)),
     };
     for (const QString &safe : safeRoots) {
         if (!safe.isEmpty() && (canonical == safe || canonical.startsWith(safe + QLatin1String("/"))))
@@ -262,6 +268,28 @@ inline bool hasParentReference(const QString &relativePath) {
     const QString normalized = QDir::fromNativeSeparators(relativePath.trimmed());
     for (const QString &part : normalized.split(QLatin1String("/"), Qt::SkipEmptyParts))
         if (part == QLatin1String("..")) return true;
+    return false;
+}
+
+// Returns true if any symbolic link inside 'stagingDir' has an empty target,
+// an absolute target (which breaks after staging is renamed), or resolves
+// outside 'stagingDir'.
+inline bool hasUnsafeSymlinks(const QString &stagingDir) {
+    QDirIterator symIt(stagingDir,
+                       QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden,
+                       QDirIterator::Subdirectories);
+    while (symIt.hasNext()) {
+        symIt.next();
+        const QFileInfo fi = symIt.fileInfo();
+        if (fi.isSymLink()) {
+            const QString rawTarget = fi.readSymLink();
+            if (rawTarget.isEmpty() || QDir::isAbsolutePath(rawTarget))
+                return true;
+            const QString resolved = fi.canonicalFilePath();
+            if (resolved.isEmpty() || !isPathInsideDirectory(resolved, stagingDir))
+                return true;
+        }
+    }
     return false;
 }
 

@@ -334,7 +334,10 @@ private:
         emit progressChanged(25, "Starting FFmpeg encode...");
 
         QString codec = params.videoCodec;
-        if (codec != "libx264" && codec != "libx265" && codec != "libvpx-vp9") codec = "libx264";
+        if (codec != "libx264" && codec != "libx265" && codec != "libvpx-vp9"
+            && codec != "h264_videotoolbox" && codec != "hevc_videotoolbox")
+            codec = "libx264";
+        const bool isVideoToolbox = (codec == "h264_videotoolbox" || codec == "hevc_videotoolbox");
         QString encoderError;
         if (!hasEncoder(ff, codec, encoderError)) {
             emit finished(false, encoderError);
@@ -363,8 +366,14 @@ private:
             args << "-i" << params.inputVideo;
             args << "-vf" << vf;
             args << "-c:v" << codec;
-            args << "-crf" << crf;
-            args << "-preset" << preset;
+            if (isVideoToolbox) {
+                args << "-q:v" << QString::number(qBound(1, 100 - params.crf * 2, 100));
+                if (codec == "hevc_videotoolbox")
+                    args << "-tag:v" << "hvc1";
+            } else {
+                args << "-crf" << crf;
+                args << "-preset" << preset;
+            }
             if (hasAudio) {
                 args << "-c:a" << "aac" << "-b:a" << QString::number(qBound(64, params.audioBitrate, 320)) + "k";
             } else {
@@ -381,7 +390,7 @@ private:
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             QString ffDir = QFileInfo(ff).path();
             if (!ffDir.isEmpty())
-                env.insert("PATH", env.value("PATH") + ";" + ffDir);
+                env.insert("PATH", env.value("PATH") + QDir::listSeparator() + ffDir);
             p.setProcessEnvironment(env);
 
             p.start(ff, args);

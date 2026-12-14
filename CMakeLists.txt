@@ -25,20 +25,37 @@ set(CMAKE_AUTOUIC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Multimedia MultimediaWidgets Network Sql LinguistTools)
 
 file(GLOB SRC_FILES "src/*.cpp" "src/*.h")
-add_executable(YumuStudio WIN32 ${SRC_FILES} src/resources.qrc)
 if(WIN32)
+    add_executable(YumuStudio WIN32 ${SRC_FILES} src/resources.qrc)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/version.rc.in"
         "${CMAKE_CURRENT_BINARY_DIR}/generated/yumu_version.rc"
         @ONLY
     )
     target_sources(YumuStudio PRIVATE src/app.rc "${CMAKE_CURRENT_BINARY_DIR}/generated/yumu_version.rc")
+elseif(APPLE)
+    add_executable(YumuStudio MACOSX_BUNDLE ${SRC_FILES} src/resources.qrc)
+    set_target_properties(YumuStudio PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "Yumu Studio"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.yumustudio.YumuStudio"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${YUMU_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${YUMU_VERSION}"
+    )
+else()
+    add_executable(YumuStudio ${SRC_FILES} src/resources.qrc)
 endif()
 
 target_link_libraries(YumuStudio PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets
     Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network Qt6::Sql
 )
+if(APPLE)
+    target_link_libraries(YumuStudio PRIVATE
+        "-framework CoreFoundation"
+        "-framework IOKit"
+        "-framework Security"
+    )
+endif()
 
 qt_add_lrelease(YumuStudio
     TS_FILES
@@ -67,12 +84,22 @@ target_include_directories(yumu-transcribe PRIVATE
 )
 target_link_libraries(yumu-transcribe PRIVATE Qt6::Core)
 add_dependencies(YumuStudio yumu-transcribe)
+if(APPLE)
+    add_custom_command(TARGET YumuStudio POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:YumuStudio>/MacOS"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:yumu-transcribe>"
+            "$<TARGET_BUNDLE_CONTENT_DIR:YumuStudio>/MacOS/yumu-transcribe"
+    )
+endif()
 
-add_executable(yumu-updater WIN32
-    "${CMAKE_SOURCE_DIR}/tools/yumu_updater.cpp"
-)
-target_link_libraries(yumu-updater PRIVATE shell32 user32)
-add_dependencies(YumuStudio yumu-updater)
+if(WIN32)
+    add_executable(yumu-updater WIN32
+        "${CMAKE_SOURCE_DIR}/tools/yumu_updater.cpp"
+    )
+    target_link_libraries(yumu-updater PRIVATE shell32 user32)
+    add_dependencies(YumuStudio yumu-updater)
+endif()
 
 if(MSVC)
     # /Zc:__cplusplus reports the true C++ standard level (otherwise MSVC keeps
@@ -81,9 +108,11 @@ if(MSVC)
     target_compile_definitions(YumuStudio PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(yumu-transcribe PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
     target_compile_definitions(yumu-transcribe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_compile_options(yumu-updater PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
-    target_compile_definitions(yumu-updater PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-    set_property(TARGET yumu-updater PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    if(TARGET yumu-updater)
+        target_compile_options(yumu-updater PRIVATE /Zc:__cplusplus /utf-8 /W3 /wd4996)
+        target_compile_definitions(yumu-updater PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        set_property(TARGET yumu-updater PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 endif()
 
 target_compile_definitions(YumuStudio PRIVATE
@@ -91,7 +120,13 @@ target_compile_definitions(YumuStudio PRIVATE
     APP_NAME="Yumu Studio"
 )
 
-install(TARGETS YumuStudio yumu-transcribe yumu-updater RUNTIME DESTINATION bin)
+if(WIN32)
+    install(TARGETS YumuStudio yumu-transcribe yumu-updater RUNTIME DESTINATION bin)
+elseif(APPLE)
+    install(TARGETS YumuStudio BUNDLE DESTINATION .)
+else()
+    install(TARGETS YumuStudio yumu-transcribe RUNTIME DESTINATION bin)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

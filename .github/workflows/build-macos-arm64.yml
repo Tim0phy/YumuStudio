@@ -1,0 +1,268 @@
+name: Build macOS ARM64
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_transcribe_runtime:
+        description: 'Bundle pinned transcribe.cpp Metal runtime in Frameworks/transcribe'
+        required: false
+        type: boolean
+        default: true
+      bundle_ffmpeg:
+        description: 'Bundle static arm64 ffmpeg in Contents/MacOS/ffmpeg'
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches: [main, main2]
+    tags: ['v*']
+  pull_request:
+    branches: [main, main2]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-15
+
+    env:
+      QT_VERSION: '6.8.3'
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      TRANSCRIBE_RUNTIME_VERSION: '0.5.1'
+      TRANSCRIBE_RUNTIME_ARCHIVE: 'transcribe-native-0.5.1-macos-arm64-metal.tar.gz'
+      TRANSCRIBE_RUNTIME_URL: 'https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.1/transcribe-native-0.5.1-macos-arm64-metal.tar.gz'
+      TRANSCRIBE_RUNTIME_SHA256: 'a8022e3573ce3fb0dc22731c828c9a2620b3cab5fb98c34fb8b995e6ad202daa'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read VERSION
+        run: |
+          YUMU_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "${YUMU_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid VERSION format: '${YUMU_VERSION}'" >&2
+            exit 1
+          fi
+          echo "YUMU_VERSION=${YUMU_VERSION}" >> "${GITHUB_ENV}"
+          echo "Detected Yumu Studio version: ${YUMU_VERSION}"
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtmultimedia
+          install-deps: 'false'
+          cache: true
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}" \
+            -DBUILD_TESTING=ON
+
+      - name: Build
+        run: |
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Run Unit Tests
+        run: |
+          ctest --test-dir build --output-on-failure
+
+      - name: Deploy Qt Frameworks (macdeployqt)
+        run: |
+          APP_BUNDLE="build/YumuStudio.app"
+          test -d "${APP_BUNDLE}"
+          test -f "${APP_BUNDLE}/Contents/MacOS/yumu-transcribe"
+          "${QT_ROOT_DIR}/bin/macdeployqt" "${APP_BUNDLE}" \
+            -executable="${APP_BUNDLE}/Contents/MacOS/yumu-transcribe" \
+            -always-overwrite
+
+      - name: Bundle transcribe.cpp Metal Runtime
+        if: github.event_name != 'workflow_dispatch' || inputs.bundle_transcribe_runtime == true
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="/tmp/${TRANSCRIBE_RUNTIME_ARCHIVE}"
+          STAGE_DIR="/tmp/transcribe-stage"
+          DEST_DIR="build/YumuStudio.app/Contents/Frameworks/transcribe"
+
+          curl -fL --retry 3 -o "${ARCHIVE_PATH}" "${TRANSCRIBE_RUNTIME_URL}"
+          ACTUAL_SHA256="$(shasum -a 256 "${ARCHIVE_PATH}" | awk '{print $1}')"
+          if [[ "${ACTUAL_SHA256}" != "${TRANSCRIBE_RUNTIME_SHA256}" ]]; then
+            echo "SHA-256 mismatch for ${TRANSCRIBE_RUNTIME_ARCHIVE}" >&2
+            echo "  Expected: ${TRANSCRIBE_RUNTIME_SHA256}" >&2
+            echo "  Actual:   ${ACTUAL_SHA256}" >&2
+            exit 1
+          fi
+
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}" "${DEST_DIR}"
+          tar -xzf "${ARCHIVE_PATH}" -C "${STAGE_DIR}"
+
+          LIB_PATH="$(find "${STAGE_DIR}" -name 'libtranscribe.dylib' -print -quit)"
+          if [[ -z "${LIB_PATH}" ]]; then
+            echo "libtranscribe.dylib not found inside ${TRANSCRIBE_RUNTIME_ARCHIVE}" >&2
+            exit 1
+          fi
+          LIB_DIR="$(dirname "${LIB_PATH}")"
+
+          shopt -s nullglob
+          for f in "${LIB_DIR}"/*.dylib "${LIB_DIR}"/*.metallib; do
+            cp -a "${f}" "${DEST_DIR}/"
+          done
+          shopt -u nullglob
+
+          test -e "${DEST_DIR}/libtranscribe.dylib"
+
+      - name: Bundle Static ARM64 ffmpeg
+        if: github.event_name != 'workflow_dispatch' || inputs.bundle_ffmpeg == true
+        run: |
+          set -euo pipefail
+          FFMPEG_ZIP="/tmp/ffmpeg-macos-arm64.zip"
+          FFMPEG_STAGE="/tmp/ffmpeg-stage"
+          DEST_FFMPEG="build/YumuStudio.app/Contents/MacOS/ffmpeg"
+
+          curl -fL --retry 3 -o "${FFMPEG_ZIP}" \
+            "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
+
+          rm -rf "${FFMPEG_STAGE}"
+          mkdir -p "${FFMPEG_STAGE}"
+          unzip -q "${FFMPEG_ZIP}" -d "${FFMPEG_STAGE}"
+
+          FFMPEG_BIN="$(find "${FFMPEG_STAGE}" -type f -name 'ffmpeg' -print -quit)"
+          if [[ -z "${FFMPEG_BIN}" ]]; then
+            echo "ffmpeg binary not found in downloaded archive" >&2
+            exit 1
+          fi
+
+          cp "${FFMPEG_BIN}" "${DEST_FFMPEG}"
+          chmod +x "${DEST_FFMPEG}"
+
+          ARCHS="$(lipo -archs "${DEST_FFMPEG}")"
+          echo "ffmpeg architectures: ${ARCHS}"
+          if [[ "${ARCHS}" != *arm64* ]]; then
+            echo "Bundled ffmpeg does not contain arm64 slice: ${ARCHS}" >&2
+            exit 1
+          fi
+
+          if otool -L "${DEST_FFMPEG}" | grep -E '(/opt/homebrew/|/usr/local/)'; then
+            echo "Bundled ffmpeg has non-system Homebrew/local dynamic dependencies" >&2
+            exit 1
+          fi
+
+      - name: Codesign YumuStudio.app
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="build/YumuStudio.app"
+
+          sign_nested() {
+            local sign_args=("$@")
+            if [[ -d "${APP_BUNDLE}/Contents/Frameworks/transcribe" ]]; then
+              while IFS= read -r -d '' dylib; do
+                codesign "${sign_args[@]}" "${dylib}"
+              done < <(find "${APP_BUNDLE}/Contents/Frameworks/transcribe" -type f -name '*.dylib' -print0)
+            fi
+            if [[ -f "${APP_BUNDLE}/Contents/MacOS/ffmpeg" ]]; then
+              codesign "${sign_args[@]}" "${APP_BUNDLE}/Contents/MacOS/ffmpeg"
+            fi
+            codesign "${sign_args[@]}" "${APP_BUNDLE}/Contents/MacOS/yumu-transcribe"
+          }
+
+          if [[ -n "${MACOS_CERTIFICATE_P12_BASE64}" && -n "${MACOS_CERTIFICATE_PASSWORD}" && -n "${MACOS_CODESIGN_IDENTITY}" ]]; then
+            echo "Using Developer ID codesigning identity"
+            echo "USE_DEVELOPER_ID=true" >> "${GITHUB_ENV}"
+
+            CERT_PATH="/tmp/build_cert.p12"
+            KEYCHAIN_PATH="${RUNNER_TEMP}/yumu-build.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+            echo "${MACOS_CERTIFICATE_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${MACOS_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+
+            sign_nested --force --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}"
+            codesign --force --deep --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+          else
+            echo "Developer ID secrets not configured; using ad-hoc signing"
+            echo "USE_DEVELOPER_ID=false" >> "${GITHUB_ENV}"
+
+            sign_nested --force --sign -
+            codesign --force --deep --sign - "${APP_BUNDLE}"
+          fi
+
+          codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+
+      - name: Package .dmg and .sha256
+        env:
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          rm -rf dmg_stage dist
+          mkdir -p dmg_stage dist
+
+          cp -R "build/YumuStudio.app" "dmg_stage/YumuStudio.app"
+          ln -s /Applications "dmg_stage/Applications"
+
+          DMG_NAME="YumuStudio-${YUMU_VERSION}-macos-arm64.dmg"
+          hdiutil create -volname "Yumu Studio ${YUMU_VERSION}" \
+            -srcfolder dmg_stage -ov -format UDZO "dist/${DMG_NAME}"
+
+          if [[ "${USE_DEVELOPER_ID:-false}" == "true" ]]; then
+            codesign --force --timestamp --sign "${MACOS_CODESIGN_IDENTITY}" "dist/${DMG_NAME}"
+            if [[ -n "${APPLE_ID}" && -n "${APPLE_APP_SPECIFIC_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]; then
+              xcrun notarytool submit "dist/${DMG_NAME}" \
+                --apple-id "${APPLE_ID}" \
+                --password "${APPLE_APP_SPECIFIC_PASSWORD}" \
+                --team-id "${APPLE_TEAM_ID}" \
+                --wait
+              xcrun stapler staple "dist/${DMG_NAME}"
+            else
+              echo "Notarization secrets not set; skipping notarytool/stapler"
+            fi
+          fi
+
+          (cd dist && shasum -a 256 "${DMG_NAME}" > "${DMG_NAME}.sha256")
+          cat "dist/${DMG_NAME}.sha256"
+
+      - name: Clean Up Temporary Keychain
+        if: always()
+        run: |
+          rm -f /tmp/build_cert.p12
+          if [[ -f "${RUNNER_TEMP}/yumu-build.keychain-db" ]]; then
+            security delete-keychain "${RUNNER_TEMP}/yumu-build.keychain-db" || true
+          fi
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YumuStudio-${{ env.YUMU_VERSION }}-macos-arm64
+          path: dist/YumuStudio-*-macos-arm64.dmg*
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/YumuStudio-*-macos-arm64.dmg*

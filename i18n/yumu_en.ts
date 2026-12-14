@@ -6113,5 +6113,65 @@
 <source>Settings saved</source>
 <translation>Settings saved</translation>
 </message>
+<message>
+<source>All files (*)</source>
+<translation>All files (*)</translation>
+</message>
+<message>
+<source>Apple Metal</source>
+<translation>Apple Metal</translation>
+</message>
+<message>
+<source>Failed to open the update package.</source>
+<translation>Failed to open the update package.</translation>
+</message>
+<message>
+<source>GPU 解碼 (Apple VideoToolbox)</source>
+<translation>GPU Decode (Apple VideoToolbox)</translation>
+</message>
+<message>
+<source>h264_videotoolbox — Apple hardware-accelerated H.264</source>
+<translation>h264_videotoolbox — Apple hardware-accelerated H.264</translation>
+</message>
+<message>
+<source>hevc_videotoolbox — Apple hardware-accelerated HEVC</source>
+<translation>hevc_videotoolbox — Apple hardware-accelerated HEVC</translation>
+</message>
+<message>
+<source>Official package for Apple Silicon with Metal GPU acceleration and CPU fallback.</source>
+<translation>Official package for Apple Silicon with Metal GPU acceleration and CPU fallback.</translation>
+</message>
+<message>
+<source>Opening update package…</source>
+<translation>Opening update package…</translation>
+</message>
+<message>
+<source>Portable self-update is only supported on Windows.</source>
+<translation>Portable self-update is only supported on Windows.</translation>
+</message>
+<message>
+<source>Requires macOS on Apple Silicon. Falls back to CPU automatically if needed.</source>
+<translation>Requires macOS on Apple Silicon. Falls back to CPU automatically if needed.</translation>
+</message>
+<message>
+<source>Select ffmpeg</source>
+<translation>Select ffmpeg</translation>
+</message>
+<message>
+<source>Select yumu-transcribe</source>
+<translation>Select yumu-transcribe</translation>
+</message>
+<message>
+<source>The runtime archive contains an unsafe symbolic link.</source>
+<translation>The runtime archive contains an unsafe symbolic link.</translation>
+</message>
+<message>
+<source>The runtime archive does not contain %1.</source>
+<translation>The runtime archive does not contain %1.</translation>
+</message>
+<message>
+<source>transcribe.cpp · Apple Metal</source>
+<translation>transcribe.cpp · Apple Metal</translation>
+</message>
 </context>
 </TS>

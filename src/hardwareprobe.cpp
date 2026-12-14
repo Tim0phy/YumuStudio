@@ -16,6 +16,9 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <sys/types.h>
+#include <sys/sysctl.h>
 #endif
 
 namespace {
@@ -59,6 +62,11 @@ qint64 totalPhysicalMemoryMb()
     status.dwLength = sizeof(status);
     if (GlobalMemoryStatusEx(&status))
         return static_cast<qint64>(status.ullTotalPhys / (1024ull * 1024ull));
+#elif defined(Q_OS_MACOS)
+    uint64_t mem = 0;
+    size_t len = sizeof(mem);
+    if (sysctlbyname("hw.memsize", &mem, &len, nullptr, 0) == 0 && mem > 0)
+        return static_cast<qint64>(mem / (1024ull * 1024ull));
 #endif
     return 0;
 }
@@ -206,6 +214,15 @@ bool HardwareProbe::vulkanRuntimeQuick()
     return found;
 }
 
+bool HardwareProbe::hasMetalGpuQuick()
+{
+#ifdef Q_OS_MACOS
+    return true;
+#else
+    return false;
+#endif
+}
+
 void HardwareProbe::refresh(bool force)
 {
     // Reject re-entrant refresh() calls without holding the mutex across the
@@ -257,11 +274,23 @@ HardwareInfo HardwareProbe::detectNow()
     QSettings cpu("HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
                   QSettings::NativeFormat);
     info.cpuName = cpu.value("ProcessorNameString").toString().trimmed();
+#elif defined(Q_OS_MACOS)
+    char brand[256] = {};
+    size_t brandLen = sizeof(brand);
+    if (sysctlbyname("machdep.cpu.brand_string", brand, &brandLen, nullptr, 0) == 0)
+        info.cpuName = QString::fromUtf8(brand).trimmed();
+    info.hasMetal = true;
 #endif
     if (info.cpuName.isEmpty()) info.cpuName = info.architecture;
 
     info.gpus = enumerateDisplayAdapters();
+#ifdef Q_OS_MACOS
+    info.gpus.append(GpuDevice{
+        info.cpuName.isEmpty() ? QStringLiteral("Apple Metal GPU") : info.cpuName,
+        QStringLiteral("apple"), {}, static_cast<int>(info.totalRamMb)});
+#endif
 
+#ifndef Q_OS_MACOS
     // NVIDIA details are only trustworthy through nvidia-smi: it reports the
     // driver's maximum CUDA runtime, which decides whether a CUDA build can run.
     // H-01: nvidia-smi 不在 PATH（僅在 DriverStore），需用 findExecutable + 枚舉回退
@@ -326,6 +355,7 @@ HardwareInfo HardwareProbe::detectNow()
 
     info.vulkanRuntime = vulkanRuntimePresent(/*deepProbe=*/true);
     info.vulkanDrivers = vulkanDriversInstalled();
+#endif
 
     return info;
 }

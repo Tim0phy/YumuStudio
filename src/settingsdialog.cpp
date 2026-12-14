@@ -69,7 +69,12 @@ QWidget *pathRow(QLineEdit *edit, const QString &title, bool directory, QWidget 
         const QString path = directory
             ? QFileDialog::getExistingDirectory(nullptr, title, edit->text())
             : QFileDialog::getOpenFileName(nullptr, title, edit->text(),
-                                           QObject::tr("Executable (*.exe);;All files (*.*)"));
+#ifdef Q_OS_WIN
+                                           QObject::tr("Executable (*.exe);;All files (*.*)")
+#else
+                                           QObject::tr("All files (*)")
+#endif
+                                           );
         if (!path.isEmpty()) edit->setText(QDir::toNativeSeparators(path));
     });
     layout->addWidget(edit, 1);
@@ -257,7 +262,11 @@ QWidget *SettingsDialog::buildTranscriptionPage()
     m_modelRoot = new QLineEdit(paths);
     m_engineRoot = new QLineEdit(paths);
     auto *pathForm = new QFormLayout;
+#ifdef Q_OS_WIN
     pathForm->addRow(tr("Transcription engine"), pathRow(m_cliPath, tr("Select yumu-transcribe.exe"), false, paths));
+#else
+    pathForm->addRow(tr("Transcription engine"), pathRow(m_cliPath, tr("Select yumu-transcribe"), false, paths));
+#endif
     pathForm->addRow(tr("Model folder"), pathRow(m_modelRoot, tr("Select model folder"), true, paths));
     pathForm->addRow(tr("Runtime folder"), pathRow(m_engineRoot, tr("Select runtime folder"), true, paths));
     body->addLayout(pathForm);
@@ -349,7 +358,11 @@ QWidget *SettingsDialog::buildStorageNetworkPage()
     m_customTemp = new QCheckBox(tr("Use a custom temporary folder"), storage);
     m_tempPath = new QLineEdit(storage);
     auto *form = new QFormLayout;
+#ifdef Q_OS_WIN
     form->addRow(QStringLiteral("FFmpeg"), pathRow(m_ffmpegPath, tr("Select ffmpeg.exe"), false, storage));
+#else
+    form->addRow(QStringLiteral("FFmpeg"), pathRow(m_ffmpegPath, tr("Select ffmpeg"), false, storage));
+#endif
     body->addLayout(form);
     body->addWidget(m_customTemp);
     body->addWidget(m_tempPath);

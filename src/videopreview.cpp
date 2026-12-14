@@ -4,6 +4,7 @@
 #include "uiicon.h"
 #include "playbackcues.h"
 #include "springanimation.h"
+#include "stackanimator.h"
 #include "appconfig.h"
 #include "hardwareprobe.h"
 #include <QDateTime>
@@ -29,20 +30,8 @@
 #include <QUrl>
 #include <QMetaObject>
 #include <QPointer>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
 
 namespace {
-// The scrubber's hover-glow is a gentle spring; keep it instant when the
-// user has turned Windows' "show animations" off (docs/APPLE_DESIGN.md).
-bool playerAnimationsEnabled() {
-#ifdef Q_OS_WIN
-    BOOL enabled = TRUE;
-    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return enabled != FALSE;
-#endif
-    return true;
-}
 
 double mainLineH(const SubtitleStyle &s) {
     return qMax(1, s.fontSize) * 1.25 + qMax(0, s.outlineWidth) * 2.0 + 8.0;
@@ -249,7 +238,7 @@ private:
     }
     void retargetExpand() {
         const qreal target = (m_hovering || m_scrubbing) ? 1.0 : 0.0;
-        if (!playerAnimationsEnabled()) { m_expand = target; update(); return; }
+        if (!StackAnimator::animationsEnabled()) { m_expand = target; update(); return; }
         if (!m_expandSpring) {
             m_expandSpring = new Spring::SpringChannel(this);
             m_expandSpring->onUpdate = [this](qreal v) { m_expand = qBound(0.0, v, 1.0); update(); };
@@ -267,8 +256,13 @@ private:
 };
 
 QString VideoPreview::hardwareEnvValue(bool enabled) {
+#ifdef Q_OS_MACOS
+    return enabled ? QStringLiteral("videotoolbox")
+                   : QStringLiteral(",");
+#else
     return enabled ? QStringLiteral("d3d11va,d3d12va,dxva2")
                    : QStringLiteral(",");
+#endif
 }
 
 void VideoPreview::applyHardwareDecodePreference() {
@@ -288,9 +282,13 @@ void VideoPreview::applyHardwareDecodePreference() {
 
 QString VideoPreview::hardwareDecoderName() const {
     if (!m_hardwarePreview) return tr("CPU 解碼");
+#ifdef Q_OS_MACOS
+    return tr("GPU 解碼 (Apple VideoToolbox)");
+#else
     if (HardwareProbe::hasNvidiaGpuQuick()) return tr("GPU 解碼 (NVIDIA d3d11va/cuda)");
     if (HardwareProbe::vulkanRuntimeQuick()) return tr("GPU 解碼 (d3d11va/dxva2)");
     return tr("GPU 解碼 (d3d11va)");
+#endif
 }
 
 QString VideoPreview::hardwareStatusText() const {
@@ -1725,7 +1723,10 @@ void VideoPreview::onPlayerErrorOccurred(QMediaPlayer::Error error, const QStrin
     if (errorString.isEmpty()) return;
     if (m_hardwarePreview && !m_hardwareErrorNotified) {
         const QString lower = errorString.toLower();
-        bool isHwIssue = lower.contains("hardware") || lower.contains("d3d11") || lower.contains("dxva") || lower.contains("cuda") || lower.contains("hwaccel") || lower.contains("codec");
+        bool isHwIssue = lower.contains("hardware") || lower.contains("d3d11")
+                      || lower.contains("dxva") || lower.contains("cuda")
+                      || lower.contains("videotoolbox") || lower.contains("metal")
+                      || lower.contains("hwaccel") || lower.contains("codec");
         if (isHwIssue || !m_hasReceivedFrame) {
             m_hardwareErrorNotified = true;
             qWarning() << "[VideoPreview] hardware decode error:" << errorString << " -> fallback to SW";

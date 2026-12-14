@@ -45,6 +45,12 @@ void ExportDialog::buildUI() {
     m_codecCombo->setItemData(0, tr("libx264 — H.264, best compatibility"), Qt::ToolTipRole);
     m_codecCombo->setItemData(1, tr("libx265 — H.265/HEVC, smaller files, slower encoding"), Qt::ToolTipRole);
     m_codecCombo->setItemData(2, tr("libvpx-vp9 — VP9/WebM, royalty-free"), Qt::ToolTipRole);
+#ifdef Q_OS_MACOS
+    m_codecCombo->addItem("h264_videotoolbox", 3);
+    m_codecCombo->addItem("hevc_videotoolbox", 4);
+    m_codecCombo->setItemData(3, tr("h264_videotoolbox — Apple hardware-accelerated H.264"), Qt::ToolTipRole);
+    m_codecCombo->setItemData(4, tr("hevc_videotoolbox — Apple hardware-accelerated HEVC"), Qt::ToolTipRole);
+#endif
     m_presetCombo  = new QComboBox;
     m_presetCombo->addItem("ultrafast", 0);
     m_presetCombo->addItem("fast", 1);

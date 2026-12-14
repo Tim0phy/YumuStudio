@@ -3,6 +3,7 @@
 #include "archiveutil.h"
 #include "downloadjob.h"
 #include "releaseresolver.h"
+#include "securitypolicy.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -183,16 +184,24 @@ void BackendInstaller::extract()
 void BackendInstaller::finalize()
 {
     emit progressDetailed(m_variantId, 96, tr("Activating runtime..."));
-    QString runtimeDll;
-    QDirIterator it(m_stagingDir, {QStringLiteral("transcribe.dll")}, QDir::Files,
-                    QDirIterator::Subdirectories);
-    if (it.hasNext()) runtimeDll = QDir::cleanPath(it.next());
-    if (runtimeDll.isEmpty()) {
-        finish(false, tr("The runtime archive does not contain transcribe.dll."));
+    // Verify no symlink inside the extracted staging tree uses an absolute target
+    // or points outside the staging directory.
+    if (SecurityPolicy::hasUnsafeSymlinks(m_stagingDir)) {
+        finish(false, tr("The runtime archive contains an unsafe symbolic link."));
         return;
     }
 
-    const QString relative = QDir(m_stagingDir).relativeFilePath(runtimeDll);
+    const QString libName = BackendCatalog::runtimeLibraryName();
+    QString runtimeLib;
+    QDirIterator it(m_stagingDir, {libName}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    if (it.hasNext()) runtimeLib = QDir::cleanPath(it.next());
+    if (runtimeLib.isEmpty()) {
+        finish(false, tr("The runtime archive does not contain %1.").arg(libName));
+        return;
+    }
+
+    const QString relative = QDir(m_stagingDir).relativeFilePath(runtimeLib);
     const QString target = BackendCatalog::variantDir(m_variantId);
     if (QFileInfo::exists(target) && !QDir(target).removeRecursively()) {
         finish(false, tr("Cannot replace the existing runtime."));
@@ -203,7 +212,7 @@ void BackendInstaller::finalize()
         return;
     }
     m_stagingDir.clear();
-    runtimeDll = QDir(target).filePath(relative);
+    runtimeLib = QDir(target).filePath(relative);
 
     QJsonObject manifest;
     manifest.insert(QStringLiteral("complete"), true);

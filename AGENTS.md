@@ -46,3 +46,30 @@ Yumu Studio is a Windows-only Qt 6 (Widgets, C++17, MSVC 2022) desktop app for t
 - Prefer the narrowest complete fix; check ripple effects into export, glossary, persistence and undo before finishing.
 - Avoid new external dependencies; if one is unavoidable, say why.
 - Docs in `docs/` (BUILD_FROM_SOURCE.md, MAKE_PORTABLE.md) may lag the scripts — trust the scripts/CMake when they disagree.
+
+## Next-phase plan: macOS ARM (Apple Silicon) port
+
+Phased roadmap to add macOS `arm64` support alongside the existing Windows build (keeping Windows regression-free at every phase).
+
+- **Pre-work decisions**:
+  - **Runtime delivery**: decide between (A, recommended) bundling `libtranscribe.dylib` + Metal backend inside `YumuStudio.app/Contents/Frameworks/transcribe/` during CI packaging (with optional in-app download override) to avoid Hardened Runtime library-validation issues, vs (B) runtime download from the Models page (requiring verified `macos-arm64-metal.tar.gz` URL/SHA-256 matching the pinned `transcribe.h` ABI and `com.apple.security.cs.disable-library-validation`).
+  - **Signing**: ad-hoc signing for dev/testing vs Apple Developer ID codesign + notarization.
+- **Phase 1 — Cross-platform CMake + `transcribe.cpp` Metal backend (core functional)**:
+  - `CMakeLists.txt`: guard `yumu-updater` (`shell32`/`user32`) under `if(WIN32)`; configure `MACOSX_BUNDLE` for `YumuStudio` on `APPLE` and place `yumu-transcribe` inside `Contents/MacOS/`.
+  - `tests/CMakeLists.txt`: guard MSVC-only `/utf-8 /Zc:__cplusplus` under `if(MSVC)`, guard `tst_appupdate`'s `yumu-updater` dependency under `if(WIN32)`, and use macOS library path env (`DYLD_LIBRARY_PATH`/rpath) instead of Windows `PATH`.
+  - `src/backendcatalog.cpp` + `src/backendinstaller.cpp`: add platform helpers for `transcribe.dll` vs `libtranscribe.dylib` and `yumu-transcribe.exe` vs `yumu-transcribe`; expose `macos-arm64-metal` variant (and/or bundled Frameworks runtime) under `#ifdef Q_OS_MACOS`; set `:`-separated `DYLD_LIBRARY_PATH` in `applyProcessEnvironment()`; handle `.dylib` symlinks in `BackendInstaller::finalize()`.
+  - `tools/transcribe_runner.cpp`: load `libtranscribe.dylib` on macOS and map `--backend metal` → `TRANSCRIBE_BACKEND_METAL`.
+  - `src/transcriptionengine.cpp`: check platform library filename before launch; implement POSIX `kill()` in `killChildProcess()` under `#ifdef Q_OS_UNIX`.
+  - `src/modelmanagerpage.cpp` + `i18n/yumu_en.ts` + `i18n/yumu_zh_TW.ts`: show `Auto` / `Apple Metal` / `CPU` on macOS instead of Vulkan / NVIDIA CUDA, keeping `scripts/check_i18n.ps1` green.
+  - `src/securitypolicy.h`: canonicalize `safeRoots` in `isSafeTempRoot()` so macOS `/var` → `/private/var` symlinks do not falsely fail validation.
+  - `src/appconfig.cpp` + `src/settingsdialog.cpp`: drop hardcoded `.exe` suffixes/filters on macOS and resolve bundled `Contents/MacOS/ffmpeg` (falling back to `PATH` / Homebrew).
+- **Phase 2 — Media preview, export & macOS system integration**:
+  - `src/main.cpp` + `src/videopreview.cpp`: use `QT_FFMPEG_DECODING_HW_DEVICE_TYPES=videotoolbox` on macOS and update HW decode status text / error matching.
+  - `src/hardwareprobe.cpp`: implement `#ifdef Q_OS_MACOS` detection via `sysctlbyname` (`hw.memsize`, `machdep.cpu.brand_string`) and Apple Silicon Metal availability.
+  - `src/mainwindow.cpp` + `src/stackanimator.cpp`: add macOS sleep prevention (`IOPMAssertionCreateWithName` or scoped `caffeinate`) and check Reduce Motion / animation defaults.
+  - `src/theme.qss` + `src/yumutooltip.cpp`: add `-apple-system`, `"PingFang TC"`, `"SF Pro Text"` font fallbacks; optionally expose `h264_videotoolbox` / `hevc_videotoolbox` in `src/exportdialog.cpp` + `src/ffmpegexporter.cpp`.
+- **Phase 3 — Secret storage & app updates**:
+  - `src/appconfig.cpp`: add macOS Keychain secret protection (`keychain:` prefix, parallel to `dpapi:`) so API keys are not stored in plaintext in `settings.ini`.
+  - `src/appupdatechecker.cpp` + `src/appupdateinstaller.cpp`: match `.dmg` / `macos-arm64.zip` release assets on macOS and open the SHA-256-verified `.dmg` (or release page) instead of running a Windows self-replacing helper.
+- **Phase 4 — GitHub Actions CI & `.dmg` packaging**:
+  - Add `.github/workflows/build-macos-arm64.yml` on `macos-15`/`macos-14` (arm64): install Qt 6, configure & build Release, run `ctest --output-on-failure`, bundle arm64 `ffmpeg` (and `libtranscribe.dylib` if option A), run `macdeployqt`, codesign (ad-hoc or Developer ID + `notarytool`), and package `YumuStudio-<VERSION>-macos-arm64.dmg` + `.sha256`.

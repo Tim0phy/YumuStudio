@@ -12,18 +12,40 @@ function(yumu_add_test name)
     add_executable(${name} ${ARGN})
     target_include_directories(${name} PRIVATE ${YUMU_TEST_INCLUDES})
     target_link_libraries(${name} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Test)
-    target_compile_options(${name} PRIVATE /utf-8 /Zc:__cplusplus)
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /utf-8 /Zc:__cplusplus)
+    endif()
     target_compile_definitions(${name} PRIVATE
         APP_VERSION="${CMAKE_PROJECT_VERSION}"
         APP_NAME="Yumu Studio"
-        NOMINMAX
-        WIN32_LEAN_AND_MEAN
     )
+    if(WIN32)
+        target_compile_definitions(${name} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(APPLE)
+        target_link_libraries(${name} PRIVATE
+            "-framework CoreFoundation"
+            "-framework IOKit"
+            "-framework Security"
+        )
+    endif()
     add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${YUMU_QT_BIN_DIR}"
-    )
+    if(WIN32)
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${YUMU_QT_BIN_DIR}"
+        )
+    elseif(APPLE)
+        get_filename_component(YUMU_QT_LIB_DIR "${YUMU_QT_BIN_DIR}/../lib" ABSOLUTE)
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+            ENVIRONMENT_MODIFICATION "DYLD_LIBRARY_PATH=path_list_prepend:${YUMU_QT_LIB_DIR}"
+        )
+    else()
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+    endif()
 endfunction()
 
 yumu_add_test(tst_transcribeprotocol
@@ -97,10 +119,12 @@ yumu_add_test(tst_appupdate
     "${CMAKE_SOURCE_DIR}/src/appconfig.cpp"
     "${CMAKE_SOURCE_DIR}/src/hardwareprobe.cpp"
 )
-target_compile_definitions(tst_appupdate PRIVATE
-    YUMU_UPDATER_BIN="$<TARGET_FILE:yumu-updater>"
-)
-add_dependencies(tst_appupdate yumu-updater)
+if(WIN32)
+    target_compile_definitions(tst_appupdate PRIVATE
+        YUMU_UPDATER_BIN="$<TARGET_FILE:yumu-updater>"
+    )
+    add_dependencies(tst_appupdate yumu-updater)
+endif()
 
 yumu_add_test(tst_ui_smoke
     tst_ui_smoke.cpp

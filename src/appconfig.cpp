@@ -10,11 +10,36 @@
 #include <windows.h>
 #include <wincrypt.h>
 #pragma comment(lib, "Crypt32.lib")
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
 #endif
 
 namespace {
-QString protectSecret(const QString &value) {
+#ifdef Q_OS_MACOS
+CFStringRef toCFString(const QString &s) {
+    const QByteArray utf8 = s.toUtf8();
+    return CFStringCreateWithBytes(kCFAllocatorDefault,
+                                   reinterpret_cast<const UInt8 *>(utf8.constData()),
+                                   utf8.size(), kCFStringEncodingUTF8, false);
+}
+
+CFMutableDictionaryRef makeKeychainQuery(const QString &accountKey) {
+    CFMutableDictionaryRef query = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef service = CFSTR("com.yumustudio.YumuStudio");
+    CFStringRef account = toCFString(accountKey);
+    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+    CFDictionarySetValue(query, kSecAttrService, service);
+    CFDictionarySetValue(query, kSecAttrAccount, account);
+    CFRelease(account);
+    return query;
+}
+#endif
+
+QString protectSecret(const QString &value, const QString &accountKey) {
 #ifdef Q_OS_WIN
+    Q_UNUSED(accountKey);
     if (value.isEmpty()) return value;
     const QByteArray plain = value.toUtf8();
     DATA_BLOB input{static_cast<DWORD>(plain.size()),
@@ -29,13 +54,60 @@ QString protectSecret(const QString &value) {
                                static_cast<int>(output.cbData));
     LocalFree(output.pbData);
     return QStringLiteral("dpapi:") + QString::fromLatin1(encrypted.toBase64());
+#elif defined(Q_OS_MACOS)
+    CFMutableDictionaryRef query = makeKeychainQuery(accountKey);
+    if (value.isEmpty()) {
+        SecItemDelete(query);
+        CFRelease(query);
+        return {};
+    }
+    const QByteArray plain = value.toUtf8();
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault,
+                                  reinterpret_cast<const UInt8 *>(plain.constData()),
+                                  plain.size());
+    CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(attrs, kSecValueData, data);
+    OSStatus status = SecItemUpdate(query, attrs);
+    if (status == errSecItemNotFound) {
+        CFDictionarySetValue(query, kSecValueData, data);
+        status = SecItemAdd(query, nullptr);
+    }
+    CFRelease(attrs);
+    CFRelease(data);
+    CFRelease(query);
+    if (status != errSecSuccess) {
+        qWarning("macOS Keychain write failed (OSStatus %d); secret will not be persisted.", int(status));
+        return {};
+    }
+    return QStringLiteral("keychain:") + accountKey;
 #else
+    Q_UNUSED(accountKey);
     return value;
 #endif
 }
 
-QString unprotectSecret(const QString &value) {
+QString normalizeComputeDevice(const QString &device) {
+    const QString lower = device.trimmed().toLower();
+#ifdef Q_OS_MACOS
+    if (lower == QLatin1String("auto") || lower == QLatin1String("metal")
+        || lower == QLatin1String("cpu")) {
+        return lower;
+    }
+    return QStringLiteral("auto");
+#else
+    if (lower == QLatin1String("auto") || lower == QLatin1String("cpu")
+        || lower == QLatin1String("vulkan") || lower == QLatin1String("cuda")) {
+        return lower;
+    }
+    return QStringLiteral("auto");
+#endif
+}
+
+QString unprotectSecret(const QString &value, const QString &accountKey, bool *ok = nullptr) {
+    if (ok) *ok = true;
 #ifdef Q_OS_WIN
+    Q_UNUSED(accountKey);
     if (!value.startsWith(QStringLiteral("dpapi:"))) return value;
     const QByteArray encrypted = QByteArray::fromBase64(value.mid(6).toLatin1());
     DATA_BLOB input{static_cast<DWORD>(encrypted.size()),
@@ -43,14 +115,43 @@ QString unprotectSecret(const QString &value) {
     DATA_BLOB output{};
     if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr,
                             CRYPTPROTECT_UI_FORBIDDEN, &output)) {
-        qWarning("DPAPI decryption failed; existing encrypted secret will be cleared on next save.");
+        if (ok) *ok = false;
+        qWarning("DPAPI decryption failed; existing encrypted secret will be preserved unless overwritten.");
         return {};
     }
     const QString plain = QString::fromUtf8(reinterpret_cast<const char *>(output.pbData),
                                              static_cast<int>(output.cbData));
     LocalFree(output.pbData);
     return plain;
+#elif defined(Q_OS_MACOS)
+    if (!value.startsWith(QStringLiteral("keychain:"))) return value;
+    const QString storedKey = value.mid(9);
+    CFMutableDictionaryRef query = makeKeychainQuery(storedKey.isEmpty() ? accountKey : storedKey);
+    CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+    CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+    CFTypeRef result = nullptr;
+    const OSStatus status = SecItemCopyMatching(query, &result);
+    CFRelease(query);
+    if (status != errSecSuccess || !result) {
+        if (status != errSecItemNotFound) {
+            if (ok) *ok = false;
+            qWarning("macOS Keychain read failed (OSStatus %d).", int(status));
+        }
+        if (result) CFRelease(result);
+        return {};
+    }
+    QString plain;
+    if (CFGetTypeID(result) == CFDataGetTypeID()) {
+        const CFDataRef data = static_cast<CFDataRef>(result);
+        plain = QString::fromUtf8(reinterpret_cast<const char *>(CFDataGetBytePtr(data)),
+                                  static_cast<int>(CFDataGetLength(data)));
+    } else {
+        if (ok) *ok = false;
+    }
+    CFRelease(result);
+    return plain;
 #else
+    Q_UNUSED(accountKey);
     return value;
 #endif
 }
@@ -102,13 +203,42 @@ void AppConfig::load() {
 
     s->beginGroup("Paths");
     const QString portableBin = QDir(portableRoot()).filePath("bin");
-    const QString portableFfmpeg = QDir(portableBin).filePath("ffmpeg.exe");
-    const QString portableCli = QDir(portableBin).filePath("yumu-transcribe.exe");
     const QString configuredFfmpeg = s->value("ffmpeg", "").toString();
     const QString configuredCli = s->value("transcribeCli", "").toString();
+#ifdef Q_OS_WIN
+    const QString portableFfmpeg = QDir(portableBin).filePath("ffmpeg.exe");
+    const QString portableCli = QDir(portableBin).filePath("yumu-transcribe.exe");
     paths.ffmpegPath = QFileInfo::exists(portableFfmpeg) ? portableFfmpeg
         : (configuredFfmpeg.isEmpty() ? QStringLiteral("ffmpeg") : configuredFfmpeg);
     paths.transcribeCliPath = QFileInfo::exists(portableCli) ? portableCli : configuredCli;
+#else
+    QString resolvedFfmpeg;
+    for (const QString &cand : {QDir(portableRoot()).filePath("ffmpeg"),
+                                QDir(portableBin).filePath("ffmpeg")}) {
+        if (QFileInfo::exists(cand)) { resolvedFfmpeg = cand; break; }
+    }
+    if (resolvedFfmpeg.isEmpty()) {
+        if (!configuredFfmpeg.isEmpty()) {
+            resolvedFfmpeg = configuredFfmpeg;
+        } else {
+#ifdef Q_OS_MACOS
+            for (const QString &brewCand : {QStringLiteral("/opt/homebrew/bin/ffmpeg"),
+                                            QStringLiteral("/usr/local/bin/ffmpeg")}) {
+                if (QFileInfo::exists(brewCand)) { resolvedFfmpeg = brewCand; break; }
+            }
+#endif
+            if (resolvedFfmpeg.isEmpty()) resolvedFfmpeg = QStringLiteral("ffmpeg");
+        }
+    }
+    paths.ffmpegPath = resolvedFfmpeg;
+
+    QString resolvedCli;
+    for (const QString &cand : {QDir(portableRoot()).filePath("yumu-transcribe"),
+                                QDir(portableBin).filePath("yumu-transcribe")}) {
+        if (QFileInfo::exists(cand)) { resolvedCli = cand; break; }
+    }
+    paths.transcribeCliPath = resolvedCli.isEmpty() ? configuredCli : resolvedCli;
+#endif
     paths.modelRoot = s->value("modelRoot", isPortableMode()
         ? QDir(portableRoot()).filePath("models") : QString()).toString();
     paths.engineRoot = s->value("engineRoot", "").toString();
@@ -143,8 +273,7 @@ void AppConfig::load() {
     transcription.translate = s->value("translate", legacyTranslate).toBool();
     transcription.useGlossary = s->value("useGlossary", legacyUseGlossary).toBool();
     transcription.customPrompt = s->value("customPrompt", legacyPrompt).toString();
-    if (transcription.computeDevice == QLatin1String("standard"))
-        transcription.computeDevice = QStringLiteral("auto");
+    transcription.computeDevice = normalizeComputeDevice(transcription.computeDevice);
     s->endGroup();
 
     s->beginGroup("Workspace");
@@ -162,6 +291,11 @@ void AppConfig::load() {
     if (s->contains("hardwarePreview")) {
         preview.hardwarePreview = s->value("hardwarePreview").toBool();
     } else {
+#ifdef Q_OS_MACOS
+        const bool hasGpu = HardwareProbe::hasMetalGpuQuick();
+        preview.hardwarePreview = hasGpu;
+        qDebug("[AppConfig] first run hardwarePreview auto=%d (macOS Metal/VideoToolbox)", hasGpu);
+#else
         // 首次啟動：若快速檢測到 GPU (NVIDIA 或 Vulkan 運行庫) 則自動選 GPU 解碼
         const bool hasNvidia = HardwareProbe::hasNvidiaGpuQuick();
         const bool hasVulkan = HardwareProbe::vulkanRuntimeQuick();
@@ -169,6 +303,7 @@ void AppConfig::load() {
         preview.hardwarePreview = hasGpu;
         qDebug("[AppConfig] first run hardwarePreview auto=%d hasNvidia=%d vulkan=%d",
                hasGpu, hasNvidia, hasVulkan);
+#endif
         s->setValue("hardwarePreview", preview.hardwarePreview);
         s->sync();
     }
@@ -179,7 +314,10 @@ void AppConfig::load() {
     s->beginGroup("Translation");
     translation.backend     = static_cast<TranslationBackend>(s->value("backend", 0).toInt());
     const QString storedApiKey = s->value("apiKey", "").toString();
-    translation.apiKey      = unprotectSecret(storedApiKey);
+    bool translationSecretOk = true;
+    translation.apiKey      = unprotectSecret(storedApiKey, QStringLiteral("translation.apiKey"), &translationSecretOk);
+    m_translationSecretLoadFailed = !translationSecretOk;
+    m_translationStoredSecret = translationSecretOk ? QString() : storedApiKey;
     translation.targetLang  = s->value("targetLang",  "zh-TW").toString();
     translation.ollamaUrl   = s->value("ollamaUrl",   "http://localhost:11434").toString();
     translation.ollamaModel = s->value("ollamaModel", "llama3").toString();
@@ -188,7 +326,11 @@ void AppConfig::load() {
 
     s->beginGroup("Correction");
     correction.backend     = static_cast<CorrectionBackend>(s->value("backend", static_cast<int>(CorrectionBackend::OpenAI)).toInt());
-    correction.apiKey      = unprotectSecret(s->value("apiKey", "").toString());
+    const QString storedCorrApiKey = s->value("apiKey", "").toString();
+    bool correctionSecretOk = true;
+    correction.apiKey      = unprotectSecret(storedCorrApiKey, QStringLiteral("correction.apiKey"), &correctionSecretOk);
+    m_correctionSecretLoadFailed = !correctionSecretOk;
+    m_correctionStoredSecret = correctionSecretOk ? QString() : storedCorrApiKey;
     correction.ollamaUrl   = s->value("ollamaUrl",   "http://localhost:11434").toString();
     correction.ollamaModel = s->value("ollamaModel", "llama3").toString();
     correction.geminiModel = s->value("geminiModel", "gemini-2.0-flash").toString();
@@ -203,16 +345,32 @@ void AppConfig::load() {
     update.skippedVersion = s->value("skippedVersion", "").toString();
     s->endGroup();
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #ifdef Q_OS_WIN
-    if (!storedApiKey.isEmpty() && !storedApiKey.startsWith(QStringLiteral("dpapi:"))) {
-        const QString encrypted = protectSecret(translation.apiKey);
+    const QString secretPrefix = QStringLiteral("dpapi:");
+#else
+    const QString secretPrefix = QStringLiteral("keychain:");
+#endif
+    bool upgradedSecret = false;
+    if (!m_translationSecretLoadFailed && !storedApiKey.isEmpty() && !storedApiKey.startsWith(secretPrefix)) {
+        const QString encrypted = protectSecret(translation.apiKey, QStringLiteral("translation.apiKey"));
         if (!encrypted.isEmpty()) {
             s->beginGroup("Translation");
             s->setValue("apiKey", encrypted);
             s->endGroup();
-            s->sync();
+            upgradedSecret = true;
         }
     }
+    if (!m_correctionSecretLoadFailed && !storedCorrApiKey.isEmpty() && !storedCorrApiKey.startsWith(secretPrefix)) {
+        const QString encrypted = protectSecret(correction.apiKey, QStringLiteral("correction.apiKey"));
+        if (!encrypted.isEmpty()) {
+            s->beginGroup("Correction");
+            s->setValue("apiKey", encrypted);
+            s->endGroup();
+            upgradedSecret = true;
+        }
+    }
+    if (upgradedSecret) s->sync();
 #endif
     applyNetworkSettings();
 }
@@ -270,12 +428,16 @@ void AppConfig::save() {
 
     s->beginGroup("Translation");
     s->setValue("backend",     static_cast<int>(translation.backend));
-    {
-        const QString encrypted = protectSecret(translation.apiKey);
+    if (translation.apiKey.isEmpty() && m_translationSecretLoadFailed) {
+        s->setValue("apiKey", m_translationStoredSecret);
+    } else {
+        const QString encrypted = protectSecret(translation.apiKey, QStringLiteral("translation.apiKey"));
         if (encrypted.isEmpty() && !translation.apiKey.isEmpty()) {
-            qWarning("DPAPI encryption failed; apiKey not persisted to settings.");
+            qWarning("Secret protection failed; apiKey not persisted to settings.");
         } else {
             s->setValue("apiKey", encrypted);
+            m_translationSecretLoadFailed = false;
+            m_translationStoredSecret.clear();
         }
     }
     s->setValue("targetLang",  translation.targetLang);
@@ -286,12 +448,16 @@ void AppConfig::save() {
 
     s->beginGroup("Correction");
     s->setValue("backend", static_cast<int>(correction.backend));
-    {
-        const QString encrypted = protectSecret(correction.apiKey);
+    if (correction.apiKey.isEmpty() && m_correctionSecretLoadFailed) {
+        s->setValue("apiKey", m_correctionStoredSecret);
+    } else {
+        const QString encrypted = protectSecret(correction.apiKey, QStringLiteral("correction.apiKey"));
         if (encrypted.isEmpty() && !correction.apiKey.isEmpty()) {
-            qWarning("DPAPI encryption failed; correction apiKey not persisted to settings.");
+            qWarning("Secret protection failed; correction apiKey not persisted to settings.");
         } else {
             s->setValue("apiKey", encrypted);
+            m_correctionSecretLoadFailed = false;
+            m_correctionStoredSecret.clear();
         }
     }
     s->setValue("ollamaUrl",        correction.ollamaUrl);

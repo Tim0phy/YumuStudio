@@ -108,7 +108,12 @@ AppReleaseInfo AppUpdateChecker::parseReleaseJson(const QByteArray &jsonBytes,
     const QString htmlUrl = obj.value(QStringLiteral("html_url")).toString().trimmed();
     info.releaseUrl = htmlUrl.isEmpty() ? fallbackReleaseUrl : htmlUrl;
     info.releaseNotes = obj.value(QStringLiteral("body")).toString().trimmed();
+#ifdef Q_OS_MACOS
+    Q_UNUSED(portableMode);
+    info.isPortableAsset = false;
+#else
     info.isPortableAsset = portableMode;
+#endif
 
     const QJsonArray assets = obj.value(QStringLiteral("assets")).toArray();
     QJsonObject bestAsset;
@@ -130,6 +135,29 @@ AppReleaseInfo AppUpdateChecker::parseReleaseJson(const QByteArray &jsonBytes,
 
         const QString lower = name.toLower();
         int score = 0;
+#ifdef Q_OS_MACOS
+        if (lower.contains(QStringLiteral("x86_64"))
+            || lower.contains(QStringLiteral("x64"))
+            || lower.contains(QStringLiteral("amd64"))
+            || lower.contains(QStringLiteral("intel"))) {
+            score = 0;
+        } else if (lower.endsWith(QStringLiteral(".dmg"))) {
+            if (lower.contains(QStringLiteral("arm64")) || lower.contains(QStringLiteral("aarch64")))
+                score = 4;
+            else if (lower.contains(QStringLiteral("universal")))
+                score = 3;
+            else if (lower.contains(QStringLiteral("macos")) || lower.contains(QStringLiteral("darwin")))
+                score = 2;
+            else
+                score = 1;
+        } else if (lower.endsWith(QStringLiteral(".zip"))
+                   && (lower.contains(QStringLiteral("macos"))
+                       || lower.contains(QStringLiteral("arm64"))
+                       || lower.contains(QStringLiteral("aarch64"))
+                       || lower.contains(QStringLiteral("universal")))) {
+            score = (lower.contains(QStringLiteral("arm64")) || lower.contains(QStringLiteral("aarch64"))) ? 2 : 1;
+        }
+#else
         if (portableMode) {
             if (lower.endsWith(QStringLiteral(".zip"))) {
                 score = lower.contains(QStringLiteral("portable")) ? 3 : 1;
@@ -139,6 +167,7 @@ AppReleaseInfo AppUpdateChecker::parseReleaseJson(const QByteArray &jsonBytes,
                 score = lower.contains(QStringLiteral("setup")) ? 3 : 1;
             }
         }
+#endif
         if (score > bestScore) {
             bestScore = score;
             bestAsset = asset;

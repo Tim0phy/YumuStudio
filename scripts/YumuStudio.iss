@@ -4,7 +4,7 @@
 ;   ISCC scripts\YumuStudio.iss
 
 #define MyAppName "Yumu Studio"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "YumuStudio"
 #define MyAppExeName "YumuStudio.exe"
 #define MyAppSourceDir "..\YumuStudio_Portable"

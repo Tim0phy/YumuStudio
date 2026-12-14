@@ -207,12 +207,9 @@ QWidget *ModelManagerPage::buildRuntimeCard()
         text->addWidget(detail);
         rowLayout->addLayout(text, 1);
 
-        QLabel *status = spec.variantId == QLatin1String("cuda")
-            ? m_runtimeStatusCuda : m_runtimeStatusStandard;
-        status = new QLabel(row);
+        auto *status = new QLabel(row);
         status->setObjectName("statusPill");
-        if (spec.variantId == QLatin1String("cuda")) m_runtimeStatusCuda = status;
-        else m_runtimeStatusStandard = status;
+        m_runtimeStatusLabels.insert(spec.variantId, status);
         rowLayout->addWidget(status);
 
         auto *button = new QPushButton(row);
@@ -240,9 +237,14 @@ QWidget *ModelManagerPage::buildRuntimeCard()
     m_computeLabel = backendLabel;
     m_backendCombo = new QComboBox(card);
     m_backendCombo->addItem(tr("Automatic"), "auto");
+#ifdef Q_OS_MACOS
+    m_backendCombo->addItem(tr("Apple Metal"), "metal");
+    m_backendCombo->addItem(tr("CPU"), "cpu");
+#else
     m_backendCombo->addItem(tr("CPU"), "cpu");
     m_backendCombo->addItem(tr("Vulkan GPU"), "vulkan");
     m_backendCombo->addItem(tr("NVIDIA CUDA"), "cuda");
+#endif
     m_backendCombo->setToolTip(tr("Automatically pick the best available backend for your hardware"));
     backendRow->addWidget(backendLabel);
     backendRow->addWidget(m_backendCombo);
@@ -619,8 +621,7 @@ void ModelManagerPage::refreshRuntimes()
 {
     for (const BackendSpec &spec : BackendCatalog::all()) {
         const bool installed = BackendCatalog::isInstalled(spec.variantId);
-        QLabel *status = spec.variantId == QLatin1String("cuda")
-            ? m_runtimeStatusCuda : m_runtimeStatusStandard;
+        QLabel *status = m_runtimeStatusLabels.value(spec.variantId, nullptr);
         QPushButton *button = m_runtimeButtons.value(spec.variantId);
         if (status) status->setText(installed ? tr("Installed") : tr("Not installed"));
         if (button) {
@@ -653,9 +654,14 @@ void ModelManagerPage::retranslateUi()
     if (m_backendCombo) {
         const QSignalBlocker blocker(m_backendCombo);
         m_backendCombo->setItemText(0, tr("Automatic"));
+#ifdef Q_OS_MACOS
+        m_backendCombo->setItemText(1, tr("Apple Metal"));
+        m_backendCombo->setItemText(2, tr("CPU"));
+#else
         m_backendCombo->setItemText(1, tr("CPU"));
         m_backendCombo->setItemText(2, tr("Vulkan GPU"));
         m_backendCombo->setItemText(3, tr("NVIDIA CUDA"));
+#endif
         m_backendCombo->setToolTip(tr("Automatically pick the best available backend for your hardware"));
     }
     if (m_modelsTitle) m_modelsTitle->setText(tr("Model library"));

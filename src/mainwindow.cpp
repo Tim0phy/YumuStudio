@@ -68,6 +68,9 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #endif
 
 namespace {
@@ -122,6 +125,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
+#ifdef Q_OS_MACOS
+    if (m_sleepAssertionId != 0) {
+        IOPMAssertionRelease(m_sleepAssertionId);
+        m_sleepAssertionId = 0;
+    }
+#endif
     if (qApp) qApp->removeEventFilter(this);
 }
 
@@ -1511,6 +1520,16 @@ void MainWindow::updateTaskPowerRequest(bool active)
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
     else
         SetThreadExecutionState(ES_CONTINUOUS);
+#elif defined(Q_OS_MACOS)
+    if (m_activeTasks > 0 && m_sleepAssertionId == 0) {
+        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep,
+                                    kIOPMAssertionLevelOn,
+                                    CFSTR("Yumu Studio active media task"),
+                                    &m_sleepAssertionId);
+    } else if (m_activeTasks == 0 && m_sleepAssertionId != 0) {
+        IOPMAssertionRelease(m_sleepAssertionId);
+        m_sleepAssertionId = 0;
+    }
 #else
     Q_UNUSED(active);
 #endif

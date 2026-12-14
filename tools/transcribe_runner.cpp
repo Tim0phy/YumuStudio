@@ -25,6 +25,17 @@
 
 namespace {
 
+QString runtimeLibraryFileName()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("transcribe.dll");
+#elif defined(Q_OS_MACOS)
+    return QStringLiteral("libtranscribe.dylib");
+#else
+    return QStringLiteral("libtranscribe.so");
+#endif
+}
+
 using StatusStringFn = const char *(*)(int);
 using InitBackendsFn = transcribe_status (*)(const char *);
 using LoadParamsInitFn = void (*)(transcribe_model_load_params *);
@@ -73,16 +84,17 @@ struct Api {
 
     bool load(const QString &runtimeDir, QString *error)
     {
-        const QString dllPath = QDir(runtimeDir).filePath(QStringLiteral("transcribe.dll"));
-        if (!QFileInfo(dllPath).isFile()) {
-            *error = QStringLiteral("transcribe.dll not found in %1").arg(runtimeDir);
+        const QString libName = runtimeLibraryFileName();
+        const QString libPath = QDir(runtimeDir).filePath(libName);
+        if (!QFileInfo(libPath).isFile()) {
+            *error = QStringLiteral("%1 not found in %2").arg(libName, runtimeDir);
             return false;
         }
 #ifdef Q_OS_WIN
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS);
         AddDllDirectory(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(runtimeDir).utf16()));
 #endif
-        library.setFileName(dllPath);
+        library.setFileName(libPath);
         if (!library.load()) {
             *error = library.errorString();
             return false;
@@ -178,11 +190,11 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Yumu Studio transcribe.cpp bridge"));
     parser.addHelpOption();
-    parser.addOption({QStringLiteral("runtime-dir"), QStringLiteral("Runtime directory containing transcribe.dll."), QStringLiteral("dir")});
+    parser.addOption({QStringLiteral("runtime-dir"), QStringLiteral("Runtime directory containing the transcribe.cpp shared library."), QStringLiteral("dir")});
     parser.addOption({QStringList{QStringLiteral("m"), QStringLiteral("model")}, QStringLiteral("GGUF model."), QStringLiteral("path")});
     parser.addOption({QStringLiteral("batch"), QStringLiteral("Text file containing one WAV path per line."), QStringLiteral("path")});
     parser.addOption({QStringLiteral("batch-jsonl"), QStringLiteral("Emit one JSON object per input.")});
-    parser.addOption({QStringLiteral("backend"), QStringLiteral("auto, cpu, vulkan or cuda."), QStringLiteral("name"), QStringLiteral("auto")});
+    parser.addOption({QStringLiteral("backend"), QStringLiteral("auto, cpu, metal, vulkan or cuda."), QStringLiteral("name"), QStringLiteral("auto")});
     parser.addOption({QStringLiteral("language"), QStringLiteral("Language hint."), QStringLiteral("code")});
     parser.addOption({QStringLiteral("threads"), QStringLiteral("CPU threads (0 = library default)."), QStringLiteral("n"), QStringLiteral("0")});
     parser.addOption({QStringLiteral("translate"), QStringLiteral("Translate speech to English.")});
@@ -210,6 +222,8 @@ int main(int argc, char **argv)
     api.loadParamsInit(&loadParams);
     if (parser.value(QStringLiteral("backend")) == QLatin1String("cpu"))
         loadParams.backend = TRANSCRIBE_BACKEND_CPU;
+    else if (parser.value(QStringLiteral("backend")) == QLatin1String("metal"))
+        loadParams.backend = TRANSCRIBE_BACKEND_METAL;
     else if (parser.value(QStringLiteral("backend")) == QLatin1String("vulkan"))
         loadParams.backend = TRANSCRIBE_BACKEND_VULKAN;
     else if (parser.value(QStringLiteral("backend")) == QLatin1String("cuda"))

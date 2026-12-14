@@ -15,6 +15,26 @@ namespace {
 
 const QString kEngineId = QStringLiteral("transcribe.cpp");
 
+#ifdef Q_OS_MACOS
+BackendSpec metalSpec()
+{
+    BackendSpec spec;
+    spec.variantId = QStringLiteral("metal");
+    spec.name = QObject::tr("transcribe.cpp · Apple Metal");
+    spec.description = QObject::tr("Official package for Apple Silicon with Metal GPU acceleration and CPU fallback.");
+    spec.sizeHint = QObject::tr("~15 MB");
+    spec.requirementNote = QObject::tr("Requires macOS on Apple Silicon. Falls back to CPU automatically if needed.");
+    spec.releaseRepo = QStringLiteral("handy-computer/transcribe.cpp");
+    spec.assetPatterns = {QStringLiteral("^transcribe-native-.*macos-arm64-metal\\.tar\\.gz$")};
+    spec.fallbackAssets = {
+        {QStringLiteral("transcribe-native-0.5.1-macos-arm64-metal.tar.gz"),
+         QStringLiteral("https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.1/transcribe-native-0.5.1-macos-arm64-metal.tar.gz"),
+         QStringLiteral("a8022e3573ce3fb0dc22731c828c9a2620b3cab5fb98c34fb8b995e6ad202daa"),
+         2619282}
+    };
+    return spec;
+}
+#else
 BackendSpec standardSpec()
 {
     BackendSpec spec;
@@ -52,12 +72,48 @@ BackendSpec cudaSpec()
     };
     return spec;
 }
+#endif
 
 } // namespace
 
 QList<BackendSpec> BackendCatalog::all()
 {
+#ifdef Q_OS_MACOS
+    return {metalSpec()};
+#else
     return {standardSpec(), cudaSpec()};
+#endif
+}
+
+QString BackendCatalog::runtimeLibraryName()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("transcribe.dll");
+#elif defined(Q_OS_MACOS)
+    return QStringLiteral("libtranscribe.dylib");
+#else
+    return QStringLiteral("libtranscribe.so");
+#endif
+}
+
+QString BackendCatalog::runnerExecutableName()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("yumu-transcribe.exe");
+#else
+    return QStringLiteral("yumu-transcribe");
+#endif
+}
+
+QString BackendCatalog::bundledRuntimeDirectory()
+{
+#ifdef Q_OS_MACOS
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString bundledDir = QDir::cleanPath(QDir(appDir).filePath(QStringLiteral("../Frameworks/transcribe")));
+    if (QFileInfo(QDir(bundledDir).filePath(runtimeLibraryName())).isFile())
+        return bundledDir;
+#endif
+    return {};
 }
 
 BackendSpec BackendCatalog::find(const QString &variantId, bool *found)
@@ -77,8 +133,9 @@ QString BackendCatalog::runnerExecutable()
     const QString configured = AppConfig::instance().paths.transcribeCliPath.trimmed();
     if (!configured.isEmpty() && QFileInfo(configured).isFile()) return QDir::cleanPath(configured);
     const QString appDir = QCoreApplication::applicationDirPath();
-    for (const QString &candidate : {QDir(appDir).filePath(QStringLiteral("yumu-transcribe.exe")),
-                                     QDir(appDir).filePath(QStringLiteral("bin/yumu-transcribe.exe"))}) {
+    const QString exeName = runnerExecutableName();
+    for (const QString &candidate : {QDir(appDir).filePath(exeName),
+                                     QDir(appDir).filePath(QStringLiteral("bin/") + exeName)}) {
         if (QFileInfo(candidate).isFile()) return QDir::cleanPath(candidate);
     }
     return {};
@@ -118,9 +175,17 @@ QString BackendCatalog::variantDir(const QString &variantId)
 QString BackendCatalog::runtimeDirectory(const QString &variantId)
 {
     const QString stored = readManifest(variantId).value(QStringLiteral("runtimeDir")).toString();
-    if (stored.isEmpty()) return variantDir(variantId);
-    if (QFileInfo(stored).isAbsolute()) return QDir::cleanPath(stored);
-    return QDir::cleanPath(QDir(variantDir(variantId)).filePath(stored));
+    if (!stored.isEmpty()) {
+        if (QFileInfo(stored).isAbsolute()) return QDir::cleanPath(stored);
+        return QDir::cleanPath(QDir(variantDir(variantId)).filePath(stored));
+    }
+#ifdef Q_OS_MACOS
+    if (variantId.compare(QLatin1String("metal"), Qt::CaseInsensitive) == 0) {
+        const QString bundled = bundledRuntimeDirectory();
+        if (!bundled.isEmpty()) return bundled;
+    }
+#endif
+    return variantDir(variantId);
 }
 
 QString BackendCatalog::manifestPath(const QString &variantId)
@@ -147,8 +212,17 @@ bool BackendCatalog::writeManifest(const QString &variantId, const QJsonObject &
 bool BackendCatalog::isInstalled(const QString &variantId)
 {
     const QJsonObject manifest = readManifest(variantId);
-    return manifest.value(QStringLiteral("complete")).toBool()
-        && !executable(variantId).isEmpty() && !runnerExecutable().isEmpty();
+    if (manifest.value(QStringLiteral("complete")).toBool()
+        && !executable(variantId).isEmpty() && !runnerExecutable().isEmpty()) {
+        return true;
+    }
+#ifdef Q_OS_MACOS
+    if (variantId.compare(QLatin1String("metal"), Qt::CaseInsensitive) == 0
+        && !bundledRuntimeDirectory().isEmpty() && !runnerExecutable().isEmpty()) {
+        return true;
+    }
+#endif
+    return false;
 }
 
 QStringList BackendCatalog::installedVariants()
@@ -191,12 +265,27 @@ QString BackendCatalog::executable(const QString &variantId)
             ? stored : QDir(variantDir(variantId)).filePath(stored);
         if (QFileInfo(library).isFile()) return QDir::cleanPath(library);
     }
-    const QString dll = QDir(variantDir(variantId)).filePath(QStringLiteral("transcribe.dll"));
-    return QFileInfo(dll).isFile() ? QDir::cleanPath(dll) : QString();
+    const QString libName = runtimeLibraryName();
+    const QString dll = QDir(variantDir(variantId)).filePath(libName);
+    if (QFileInfo(dll).isFile()) return QDir::cleanPath(dll);
+#ifdef Q_OS_MACOS
+    if (variantId.compare(QLatin1String("metal"), Qt::CaseInsensitive) == 0) {
+        const QString bundled = bundledRuntimeDirectory();
+        if (!bundled.isEmpty()) {
+            const QString bundledLib = QDir(bundled).filePath(libName);
+            if (QFileInfo(bundledLib).isFile()) return QDir::cleanPath(bundledLib);
+        }
+    }
+#endif
+    return {};
 }
 
 QStringList BackendCatalog::variantsByPreference(const QString &computeBackend)
 {
+#ifdef Q_OS_MACOS
+    Q_UNUSED(computeBackend);
+    return {QStringLiteral("metal")};
+#else
     QStringList result;
     if (computeBackend.compare(QLatin1String("cuda"), Qt::CaseInsensitive) == 0) {
         result << QStringLiteral("cuda") << QStringLiteral("standard");
@@ -204,6 +293,7 @@ QStringList BackendCatalog::variantsByPreference(const QString &computeBackend)
         result << QStringLiteral("standard") << QStringLiteral("cuda");
     }
     return result;
+#endif
 }
 
 QString BackendCatalog::resolveCli(const QString &computeBackend, QString *usedVariant)
@@ -233,11 +323,25 @@ void BackendCatalog::applyProcessEnvironment(QProcess &process)
         const QString binDir = QDir(dir).filePath(QStringLiteral("bin"));
         if (QFileInfo(binDir).isDir()) paths << binDir;
     }
+#ifdef Q_OS_MACOS
+    const QString bundled = bundledRuntimeDirectory();
+    if (!bundled.isEmpty()) paths << bundled;
+#endif
     paths.removeDuplicates();
     if (!paths.isEmpty()) {
+#ifdef Q_OS_WIN
         const QString oldPath = env.value(QStringLiteral("PATH"));
         env.insert(QStringLiteral("PATH"), paths.join(QLatin1Char(';'))
                    + (oldPath.isEmpty() ? QString() : QLatin1Char(';') + oldPath));
+#elif defined(Q_OS_MACOS)
+        const QString oldDyld = env.value(QStringLiteral("DYLD_LIBRARY_PATH"));
+        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), paths.join(QLatin1Char(':'))
+                   + (oldDyld.isEmpty() ? QString() : QLatin1Char(':') + oldDyld));
+#else
+        const QString oldLd = env.value(QStringLiteral("LD_LIBRARY_PATH"));
+        env.insert(QStringLiteral("LD_LIBRARY_PATH"), paths.join(QLatin1Char(':'))
+                   + (oldLd.isEmpty() ? QString() : QLatin1Char(':') + oldLd));
+#endif
     }
     process.setProcessEnvironment(env);
 }

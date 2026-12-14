@@ -9,18 +9,11 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 namespace {
-
-bool animationsEnabled()
-{
-#ifdef Q_OS_WIN
-    BOOL enabled = TRUE;
-    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return enabled != FALSE;
-#endif
-    return true;
-}
 
 // Full-surface overlay that holds a snapshot of the outgoing state while the
 // incoming page is already in place underneath. Animating the snapshot's
@@ -97,7 +90,7 @@ bool startTransition(QStackedWidget *stack, int newIndex,
         return false;
     }
 
-    if (!animationsEnabled()) {
+    if (!StackAnimator::animationsEnabled()) {
         stack->setCurrentIndex(newIndex);
         return false;
     }
@@ -138,6 +131,24 @@ bool startTransition(QStackedWidget *stack, int newIndex,
 } // namespace
 
 namespace StackAnimator {
+
+bool animationsEnabled()
+{
+#ifdef Q_OS_WIN
+    BOOL enabled = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return enabled != FALSE;
+#elif defined(Q_OS_MACOS)
+    CFPropertyListRef val = CFPreferencesCopyAppValue(CFSTR("reduceMotion"),
+                                                      CFSTR("com.apple.universalaccess"));
+    if (val) {
+        const bool reduce = (CFGetTypeID(val) == CFBooleanGetTypeID())
+            && CFBooleanGetValue(static_cast<CFBooleanRef>(val));
+        CFRelease(val);
+        if (reduce) return false;
+    }
+#endif
+    return true;
+}
 
 bool animate(QStackedWidget *stack, int newIndex, int /*duration*/, Direction dir)
 {

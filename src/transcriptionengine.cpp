@@ -22,6 +22,10 @@
 
 #include <memory>
 
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#endif
+
 namespace {
 
 class ChildProcessIdGuard {
@@ -137,7 +141,7 @@ public slots:
         }
         if (job.cliPath.isEmpty() || !QFileInfo::exists(job.cliPath)
             || job.runtimeDir.isEmpty() || !QFileInfo::exists(
-                QDir(job.runtimeDir).filePath(QStringLiteral("transcribe.dll")))) {
+                QDir(job.runtimeDir).filePath(BackendCatalog::runtimeLibraryName()))) {
             emit finished(false, tr("The transcribe.cpp runtime is not installed."));
             return;
         }
@@ -378,13 +382,15 @@ TranscriptionEngine::TranscriptionEngine(QObject *parent) : QObject(parent)
 
 void TranscriptionEngine::killChildProcess()
 {
-#ifdef Q_OS_WIN
     if (!m_childProcessId) return;
     const qint64 pid = m_childProcessId->exchange(0, std::memory_order_relaxed);
     if (pid <= 0) return;
+#ifdef Q_OS_WIN
     QProcess::startDetached(QStringLiteral("taskkill"),
                             {QStringLiteral("/PID"), QString::number(pid),
                              QStringLiteral("/T"), QStringLiteral("/F")});
+#elif defined(Q_OS_UNIX)
+    ::kill(static_cast<pid_t>(pid), SIGKILL);
 #endif
 }
 

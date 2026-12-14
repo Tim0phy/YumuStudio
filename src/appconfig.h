@@ -80,4 +80,8 @@ public:
 private:
     AppConfig() = default;
     QSettings *m_settings = nullptr;
+    bool m_translationSecretLoadFailed = false;
+    QString m_translationStoredSecret;
+    bool m_correctionSecretLoadFailed = false;
+    QString m_correctionStoredSecret;
 };

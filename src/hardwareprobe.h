@@ -35,6 +35,7 @@ int     nvidiaVramMb = 0;
 
     bool    vulkanRuntime = false;   // vulkan-1.dll present
     bool    vulkanDrivers = false;   // at least one installed ICD
+    bool    hasMetal = false;        // Apple Silicon Metal GPU
 };
 
 class HardwareProbe : public QObject {
@@ -58,6 +59,7 @@ public:
     // completed background probe.
     static bool hasNvidiaGpuQuick();
     static bool vulkanRuntimeQuick();
+    static bool hasMetalGpuQuick();
     // Drops the memoized quick-check answers so the next call rescans.
     static void invalidateQuickCache();
 

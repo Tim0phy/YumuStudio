@@ -67,8 +67,7 @@ private:
     QPushButton *m_removeButton = nullptr;
     QPushButton *m_useButton = nullptr;
     QProgressBar *m_downloadProgress = nullptr;
-    QLabel *m_runtimeStatusStandard = nullptr;
-    QLabel *m_runtimeStatusCuda = nullptr;
+    QHash<QString, QLabel *> m_runtimeStatusLabels;
     QProgressBar *m_runtimeProgress = nullptr;
     QHash<QString, QPushButton *> m_runtimeButtons;
     QString m_selectedVariant;

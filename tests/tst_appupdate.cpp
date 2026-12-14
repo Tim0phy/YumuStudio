@@ -66,6 +66,24 @@ void AppUpdateTest::parseReleaseJsonInstallerMode()
                     "digest": "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
                 },
                 {
+                    "name": "YumuStudio-2.0.3-macos-x86_64.dmg",
+                    "size": 89000000,
+                    "browser_download_url": "https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/YumuStudio-2.0.3-macos-x86_64.dmg",
+                    "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                },
+                {
+                    "name": "YumuStudio-2.0.3-macos.dmg",
+                    "size": 87000000,
+                    "browser_download_url": "https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/YumuStudio-2.0.3-macos.dmg",
+                    "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                },
+                {
+                    "name": "YumuStudio-2.0.3-macos-arm64.dmg",
+                    "size": 88000000,
+                    "browser_download_url": "https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/YumuStudio-2.0.3-macos-arm64.dmg",
+                    "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
                     "name": "SHA256SUMS.txt",
                     "size": 256,
                     "browser_download_url": "https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/SHA256SUMS.txt"
@@ -79,11 +97,19 @@ void AppUpdateTest::parseReleaseJsonInstallerMode()
         QCOMPARE(info.tagName, QStringLiteral("v2.0.3"));
         QCOMPARE(info.version, QStringLiteral("2.0.3"));
         QCOMPARE(info.releaseNotes, QStringLiteral("## Changes\n- In-app updater"));
+#ifdef Q_OS_MACOS
+        QCOMPARE(info.assetName, QStringLiteral("YumuStudio-2.0.3-macos-arm64.dmg"));
+        QCOMPARE(info.assetSize, qint64(88000000));
+        QCOMPARE(info.isPortableAsset, false);
+        QCOMPARE(info.expectedSha256,
+                 QStringLiteral("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"));
+#else
         QCOMPARE(info.assetName, QStringLiteral("YumuStudio-2.0.3-Setup.exe"));
         QCOMPARE(info.assetSize, qint64(94371840));
         QCOMPARE(info.isPortableAsset, false);
         QCOMPARE(info.expectedSha256,
                  QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+#endif
         QCOMPARE(info.checksumsUrl,
                  QStringLiteral("https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/SHA256SUMS.txt"));
         QVERIFY(info.hasDownloadableAsset());
@@ -113,10 +139,15 @@ void AppUpdateTest::parseReleaseJsonPortableModeAndUntrustedHostRejected()
         QString err;
         const AppReleaseInfo info = AppUpdateChecker::parseReleaseJson(json, true, {}, &err);
         QVERIFY(err.isEmpty());
+#ifdef Q_OS_MACOS
+        QCOMPARE(info.isPortableAsset, false);
+        QVERIFY(!info.hasDownloadableAsset());
+#else
         QCOMPARE(info.isPortableAsset, true);
         QCOMPARE(info.assetSize, qint64(2000));
         QCOMPARE(info.assetUrl,
                  QStringLiteral("https://github.com/Tim0phy/YumuStudio/releases/download/v2.0.3/YumuStudio-2.0.3-Portable.zip"));
+#endif
     }
 
 void AppUpdateTest::parseSha256FromChecksums()
@@ -139,6 +170,9 @@ void AppUpdateTest::parseSha256FromChecksums()
 
 void AppUpdateTest::portableUpdaterPreservesUserData()
     {
+#ifndef Q_OS_WIN
+        QSKIP("yumu-updater is Windows-only");
+#else
         const QString updaterPath = QStringLiteral(YUMU_UPDATER_BIN);
         QVERIFY2(QFileInfo::exists(updaterPath), qPrintable(updaterPath));
 
@@ -181,6 +215,7 @@ void AppUpdateTest::portableUpdaterPreservesUserData()
         QCOMPARE(readTextFile(dst + QStringLiteral("/config/settings.ini")), QByteArray("user-settings"));
         QCOMPARE(readTextFile(dst + QStringLiteral("/engines/transcribe.dll")), QByteArray("user-engine"));
         QCOMPARE(readTextFile(dst + QStringLiteral("/models/ggml.bin")), QByteArray("user-model"));
+#endif
     }
 
 void AppUpdateTest::installerRejectsUntrustedOrIncompleteReleases()

@@ -8,7 +8,7 @@
 
 /* ── Type ramp defaults (tracking is applied in C++ — QSS has no tracking) ── */
 QWidget {
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif;
+    font-family: "SF Pro Text", "PingFang TC", "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif;
     font-size: 10pt;
     color: %text%;
     outline: none;
