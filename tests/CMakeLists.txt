@@ -39,7 +39,8 @@ function(yumu_add_test name)
         get_filename_component(YUMU_QT_LIB_DIR "${YUMU_QT_BIN_DIR}/../lib" ABSOLUTE)
         set_tests_properties(${name} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-            ENVIRONMENT_MODIFICATION "DYLD_LIBRARY_PATH=path_list_prepend:${YUMU_QT_LIB_DIR}"
+            ENVIRONMENT_MODIFICATION
+                "DYLD_LIBRARY_PATH=path_list_prepend:${YUMU_QT_LIB_DIR};DYLD_FRAMEWORK_PATH=path_list_prepend:${YUMU_QT_LIB_DIR}"
         )
     else()
         set_tests_properties(${name} PROPERTIES

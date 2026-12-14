@@ -29,6 +29,7 @@ namespace UiTheme {
     QString accentTint();       // selected-row fill, ~12-22% accent
     QString accentTintStrong(); // pressed/active fill
     QString trackFill();        // segmented-control + pill track
+    QColor  trackFillColor();   // QPainter equivalent of trackFill()
     QString scrollHandleCss();  // scrollbars, may carry alpha
     QString scrollHandleHoverCss();
 

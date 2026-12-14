@@ -109,9 +109,12 @@ QString BackendCatalog::bundledRuntimeDirectory()
 {
 #ifdef Q_OS_MACOS
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QString bundledDir = QDir::cleanPath(QDir(appDir).filePath(QStringLiteral("../Frameworks/transcribe")));
-    if (QFileInfo(QDir(bundledDir).filePath(runtimeLibraryName())).isFile())
-        return bundledDir;
+    for (const QString &rel : {QStringLiteral("../Frameworks"),
+                               QStringLiteral("../Frameworks/transcribe")}) {
+        const QString bundledDir = QDir::cleanPath(QDir(appDir).filePath(rel));
+        if (QFileInfo(QDir(bundledDir).filePath(runtimeLibraryName())).isFile())
+            return bundledDir;
+    }
 #endif
     return {};
 }

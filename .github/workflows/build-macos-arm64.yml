@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       bundle_transcribe_runtime:
-        description: 'Bundle pinned transcribe.cpp Metal runtime in Frameworks/transcribe'
+        description: 'Bundle pinned transcribe.cpp Metal runtime in Contents/Frameworks'
         required: false
         type: boolean
         default: true
@@ -95,7 +95,7 @@ jobs:
           set -euo pipefail
           ARCHIVE_PATH="/tmp/${TRANSCRIBE_RUNTIME_ARCHIVE}"
           STAGE_DIR="/tmp/transcribe-stage"
-          DEST_DIR="build/YumuStudio.app/Contents/Frameworks/transcribe"
+          DEST_DIR="build/YumuStudio.app/Contents/Frameworks"
 
           curl -fL --retry 3 -o "${ARCHIVE_PATH}" "${TRANSCRIBE_RUNTIME_URL}"
           ACTUAL_SHA256="$(shasum -a 256 "${ARCHIVE_PATH}" | awk '{print $1}')"
@@ -118,7 +118,7 @@ jobs:
           LIB_DIR="$(dirname "${LIB_PATH}")"
 
           shopt -s nullglob
-          for f in "${LIB_DIR}"/*.dylib "${LIB_DIR}"/*.metallib; do
+          for f in "${LIB_DIR}"/*.dylib; do
             cp -a "${f}" "${DEST_DIR}/"
           done
           shopt -u nullglob
@@ -170,17 +170,37 @@ jobs:
           set -euo pipefail
           APP_BUNDLE="build/YumuStudio.app"
 
-          sign_nested() {
+          # Clean Finder/AppleDouble detritus and extended attributes that break strict codesign
+          find "${APP_BUNDLE}" \( -name '.DS_Store' -o -name '._*' \) -delete
+          xattr -cr "${APP_BUNDLE}"
+
+          sign_bundle() {
             local sign_args=("$@")
-            if [[ -d "${APP_BUNDLE}/Contents/Frameworks/transcribe" ]]; then
+            # 1. Sign plugins and standalone dylibs/so files (regular files only, skipping symlinks)
+            if [[ -d "${APP_BUNDLE}/Contents/PlugIns" ]]; then
+              while IFS= read -r -d '' plugin; do
+                codesign "${sign_args[@]}" "${plugin}"
+              done < <(find "${APP_BUNDLE}/Contents/PlugIns" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+            fi
+            if [[ -d "${APP_BUNDLE}/Contents/Frameworks" ]]; then
               while IFS= read -r -d '' dylib; do
                 codesign "${sign_args[@]}" "${dylib}"
-              done < <(find "${APP_BUNDLE}/Contents/Frameworks/transcribe" -type f -name '*.dylib' -print0)
+              done < <(find "${APP_BUNDLE}/Contents/Frameworks" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+
+              # 2. Sign every .framework bundle inside Contents/Frameworks
+              while IFS= read -r -d '' fw; do
+                codesign "${sign_args[@]}" "${fw}"
+              done < <(find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -type d -name '*.framework' -print0)
             fi
+
+            # 3. Sign helper executables inside Contents/MacOS
             if [[ -f "${APP_BUNDLE}/Contents/MacOS/ffmpeg" ]]; then
               codesign "${sign_args[@]}" "${APP_BUNDLE}/Contents/MacOS/ffmpeg"
             fi
             codesign "${sign_args[@]}" "${APP_BUNDLE}/Contents/MacOS/yumu-transcribe"
+
+            # 4. Sign the outer .app bundle last (inside-out, without deprecated --deep)
+            codesign "${sign_args[@]}" "${APP_BUNDLE}"
           }
 
           if [[ -n "${MACOS_CERTIFICATE_P12_BASE64}" && -n "${MACOS_CERTIFICATE_PASSWORD}" && -n "${MACOS_CODESIGN_IDENTITY}" ]]; then
@@ -199,14 +219,12 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
             security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
 
-            sign_nested --force --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}"
-            codesign --force --deep --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+            sign_bundle --force --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}"
           else
             echo "Developer ID secrets not configured; using ad-hoc signing"
             echo "USE_DEVELOPER_ID=false" >> "${GITHUB_ENV}"
 
-            sign_nested --force --sign -
-            codesign --force --deep --sign - "${APP_BUNDLE}"
+            sign_bundle --force --sign -
           fi
 
           codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
@@ -226,8 +244,20 @@ jobs:
           ln -s /Applications "dmg_stage/Applications"
 
           DMG_NAME="YumuStudio-${YUMU_VERSION}-macos-arm64.dmg"
-          hdiutil create -volname "Yumu Studio ${YUMU_VERSION}" \
-            -srcfolder dmg_stage -ov -format UDZO "dist/${DMG_NAME}"
+          # Retry hdiutil create to guard against transient macOS runner "Resource busy" flakes
+          for attempt in 1 2 3 4 5; do
+            rm -f "dist/${DMG_NAME}"
+            if hdiutil create -volname "Yumu Studio ${YUMU_VERSION}" \
+              -srcfolder dmg_stage -ov -format UDZO "dist/${DMG_NAME}"; then
+              break
+            fi
+            if [[ "${attempt}" -eq 5 ]]; then
+              echo "hdiutil create failed after 5 attempts" >&2
+              exit 1
+            fi
+            echo "hdiutil create failed (attempt ${attempt}/5), retrying in 5s..." >&2
+            sleep 5
+          done
 
           if [[ "${USE_DEVELOPER_ID:-false}" == "true" ]]; then
             codesign --force --timestamp --sign "${MACOS_CODESIGN_IDENTITY}" "dist/${DMG_NAME}"

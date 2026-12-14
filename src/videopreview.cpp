@@ -155,7 +155,7 @@ protected:
         const QRectF track(3.0, trackY - th / 2.0, qMax(0.0, width() - 6.0), th);
         const qreal playX = track.left() + m_value * track.width();
         p.setPen(Qt::NoPen);
-        p.setBrush(UiTheme::trackFill());
+        p.setBrush(UiTheme::trackFillColor());
         p.drawRoundedRect(track, th / 2.0, th / 2.0);
         if (m_value > 0.0) {
             p.setBrush(UiTheme::accent());

@@ -15,6 +15,7 @@ namespace {
         QColor pillBg, pillBorder;
         QColor navActiveBg, navActiveBorder, navActiveText;
         QString hairline, accentTint, accentTintStrong, trackFill;
+        QColor  trackFillColor;
         QString scrollHandleCss, scrollHandleHoverCss;
         QColor text, textSecond, textMuted;
         QColor danger, dangerBg, dangerBgHover, dangerText, dangerBorder;
@@ -39,6 +40,7 @@ namespace {
         t.accentTint       = QStringLiteral("rgba(0, 122, 255, 0.12)");
         t.accentTintStrong = QStringLiteral("rgba(0, 122, 255, 0.22)");
         t.trackFill        = QStringLiteral("rgba(120, 120, 128, 0.13)");
+        t.trackFillColor   = QColor(120, 120, 128, 33);
         t.scrollHandleCss      = QStringLiteral("rgba(0, 0, 0, 0.28)");
         t.scrollHandleHoverCss = QStringLiteral("rgba(0, 0, 0, 0.42)");
         t.accent     = "#007AFF"; t.accentHover = "#248AFF"; t.accentPressed = "#0060DF";
@@ -70,6 +72,7 @@ namespace {
         t.accentTint       = QStringLiteral("rgba(10, 132, 255, 0.24)");
         t.accentTintStrong = QStringLiteral("rgba(10, 132, 255, 0.36)");
         t.trackFill        = QStringLiteral("rgba(120, 120, 128, 0.24)");
+        t.trackFillColor   = QColor(120, 120, 128, 61);
         t.scrollHandleCss      = QStringLiteral("rgba(255, 255, 255, 0.24)");
         t.scrollHandleHoverCss = QStringLiteral("rgba(255, 255, 255, 0.38)");
         t.accent     = "#0A84FF"; t.accentHover = "#3396FF"; t.accentPressed = "#0063CE";
@@ -179,6 +182,7 @@ QString hairline()         { return tok().hairline; }
 QString accentTint()       { return tok().accentTint; }
 QString accentTintStrong() { return tok().accentTintStrong; }
 QString trackFill()        { return tok().trackFill; }
+QColor  trackFillColor()   { return tok().trackFillColor; }
 QString scrollHandleCss()      { return tok().scrollHandleCss; }
 QString scrollHandleHoverCss() { return tok().scrollHandleHoverCss; }
 QColor border()      { return tok().border; }
